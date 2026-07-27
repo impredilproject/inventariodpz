@@ -69,3 +69,17 @@ main{padding:clamp(12px,2vw,24px);max-width:1600px;margin:auto}.view{display:non
 .dept-choice:last-child{border-bottom:0}.dept-choice-main{flex-direction:row!important;align-items:center!important;font-size:15px!important;padding-bottom:10px}.dept-choice-main input{width:21px!important;height:21px}.threshold-label,.custom-threshold{min-width:0}
 @media(max-width:850px){.settings-grid{grid-template-columns:1fr}.dept-choice{grid-template-columns:1fr 1fr}.dept-choice-main{grid-column:1/-1;padding-bottom:0}.custom-threshold{grid-column:2}}
 @media(max-width:560px){.settings-card-head{flex-direction:column}.settings-card-head .small-btn{width:100%}.setting-row{align-items:flex-start;flex-direction:column}.setting-actions{width:100%}.setting-actions button{flex:1}.dept-choice{grid-template-columns:1fr}.dept-choice-main,.custom-threshold{grid-column:auto}.multi-dropdown summary{align-items:flex-start;flex-direction:column}.multi-dropdown summary small{max-width:100%;text-align:left}.owner-tabs{padding-bottom:3px}}
+
+
+/* V6: accesso proprietario, annullamento richieste e contenuto confezioni */
+.package-box{border:1px solid var(--line);border-radius:14px;background:#f8fafc;padding:13px 14px}
+.package-toggle{font-size:14px!important}.package-help{margin:5px 0 12px;font-size:12px;line-height:1.4}
+.package-info{margin-top:4px;color:#2458bd;font-size:12px;font-weight:750}
+.request-card.cancelled{opacity:.65;background:#f3f4f6}.request-details span small{display:block;color:var(--muted);font-size:11px;margin-top:2px}
+.request-actions{display:flex;justify-content:flex-end;margin-top:11px;padding-top:10px;border-top:1px solid var(--line)}
+.cancel-request-btn{border:0;border-radius:9px;padding:8px 11px;background:#feecec;color:#a62222;font-weight:850}
+.cancel-request-btn.compact{padding:7px 9px;font-size:11px}
+.shopping-buttons{display:flex;gap:6px;justify-content:flex-end}.shopping-line span small{display:block;color:var(--muted);font-size:11px;margin-top:2px}
+.shopping-total small{display:block;color:var(--muted);font-size:11px;font-weight:700;margin-top:2px}
+.history-qty small{display:block;color:var(--muted);font-size:10px;text-align:right;font-weight:700}
+@media(max-width:700px){.shopping-buttons{grid-column:1/-1;width:100%}.shopping-buttons button{flex:1}.request-actions .cancel-request-btn{width:100%}}
