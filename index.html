@@ -4,20 +4,42 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
   <meta name="theme-color" content="#132238">
-  <title>DPZ Inventario</title>
+  <title>DPZ Inventario V5</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <div id="app">
+  <section id="loginScreen" class="login-screen">
+    <div class="login-card">
+      <div class="login-logo">DPZ</div>
+      <h1>DPZ Inventario</h1>
+      <p>Accedi con le credenziali del tuo reparto. Su iPhone puoi salvarle in Password e richiamarle con Face ID.</p>
+      <form id="loginForm" class="login-form" autocomplete="on">
+        <label>Email o utente
+          <input id="loginEmail" name="username" type="text" inputmode="email" autocomplete="username" autocapitalize="none" spellcheck="false" required placeholder="Email proprietario oppure staff">
+        </label>
+        <label>Password
+          <div class="password-wrap">
+            <input id="loginPassword" name="password" type="password" autocomplete="current-password" required placeholder="Password">
+            <button id="togglePasswordBtn" type="button" class="password-toggle" aria-label="Mostra password">Mostra</button>
+          </div>
+        </label>
+        <button id="loginBtn" type="submit" class="primary login-btn">Accedi</button>
+        <div id="loginError" class="login-error hidden"></div>
+      </form>
+      <small class="login-help">Il sito deve essere aperto tramite HTTPS su Vercel perché iPhone possa proporre il salvataggio sicuro delle credenziali.</small>
+    </div>
+  </section>
+
+  <div id="app" class="hidden">
     <header class="topbar">
       <div>
         <div class="brand">DPZ INVENTARIO</div>
         <div id="roleSubtitle" class="subtitle">Seleziona il reparto</div>
       </div>
       <div class="top-actions">
-        <button id="syncBtn" class="icon-btn" title="Aggiorna">↻</button>
-        <button id="changeRoleBtn" class="ghost hidden">Cambia accesso</button>
+        <button id="changeAreaBtn" class="ghost hidden" type="button">Cambia area</button><button id="syncBtn" class="icon-btn" title="Aggiorna">↻</button>
+        <span id="currentUserText" class="current-user"></span><button id="logoutBtn" class="ghost">Esci</button>
       </div>
     </header>
 
@@ -27,10 +49,8 @@
           <h1>Come vuoi entrare?</h1>
           <p>Ogni reparto vede il proprio inventario. Il proprietario vede richieste, acquisti e impostazioni.</p>
           <div class="role-grid">
-            <button class="role-card owner" data-role="owner"><span>👤</span><b>Proprietario</b><small>Dashboard e acquisti</small></button>
-            <button class="role-card" data-role="cucina"><span>🍳</span><b>Cucina</b><small>Inventario cucina</small></button>
-            <button class="role-card" data-role="pizzeria"><span>🍕</span><b>Pizzeria</b><small>Inventario pizzeria</small></button>
-            <button class="role-card" data-role="bancone"><span>🥤</span><b>Bancone</b><small>Inventario bancone</small></button>
+            <button id="ownerRoleCard" class="role-card owner" data-role="owner"><span>👤</span><b>Proprietario</b><small>Dashboard e acquisti</small></button>
+            <div id="departmentRoleCards" class="role-grid role-grid-inner"></div>
           </div>
         </div>
       </section>
@@ -76,6 +96,7 @@
           <button class="tab active" data-owner-tab="dashboard">Dashboard</button>
           <button class="tab" data-owner-tab="shopping">Acquisti</button>
           <button class="tab" data-owner-tab="products">Prodotti</button>
+          <button class="tab" data-owner-tab="settings">Impostazioni</button>
           <button class="tab" data-owner-tab="history">Storico</button>
         </nav>
 
@@ -127,6 +148,14 @@
           <div id="ownerProductList" class="product-admin-list"></div>
         </div>
 
+
+        <div id="ownerSettingsPanel" class="panel">
+          <div class="section-head">
+            <div><h2>Impostazioni inventario</h2><p>Gestisci direttamente dall’app le scelte che compaiono nei menu a tendina dei prodotti.</p></div>
+          </div>
+          <div class="settings-note">Ogni modifica viene salvata su Supabase e appare automaticamente su tutti i telefoni collegati.</div>
+          <div id="settingsGrid" class="settings-grid"></div>
+        </div>
         <div id="ownerHistoryPanel" class="panel">
           <div class="section-head"><div><h2>Storico</h2><p>Movimenti di magazzino, inventari giornalieri e acquisti.</p></div></div>
           <div class="toolbar">
@@ -185,21 +214,34 @@
     <form method="dialog" class="modal-body" id="productForm">
       <button class="close" value="cancel" aria-label="Chiudi">×</button>
       <h2 id="productModalTitle">Nuovo prodotto</h2>
+      <p class="muted product-help">Scrivi soltanto il nome del prodotto e scegli tutte le altre informazioni dai menu a tendina.</p>
       <div class="form-grid">
-        <label>Nome prodotto<input id="productName" required></label>
-        <label>Unità di misura<input id="productUnit" placeholder="pezzi, kg, confezioni…" required></label>
-        <label>Categoria<select id="productCategory"></select></label>
-        <label>Luogo di acquisto<select id="productLocation"></select></label>
+        <label>Nome prodotto<input id="productName" required placeholder="Esempio: Pomodori"></label>
+        <label>Unità di misura<select id="productUnit" required></select></label>
+        <label>Categoria<select id="productCategory" required></select></label>
+        <label>Luogo di acquisto<select id="productLocation" required></select></label>
       </div>
-      <fieldset>
-        <legend>Reparti e soglie</legend>
-        <div id="productDepartmentSettings"></div>
-      </fieldset>
+      <details class="multi-dropdown" id="departmentDropdown">
+        <summary><span>Reparti e soglie</span><small id="departmentDropdownSummary">Seleziona uno o più reparti</small></summary>
+        <div id="productDepartmentSettings" class="department-settings"></div>
+      </details>
       <label class="check-row"><input id="productActive" type="checkbox" checked> Prodotto attivo</label>
       <button type="submit" class="primary">Salva prodotto</button>
     </form>
   </dialog>
 
+
+  <dialog id="catalogModal" class="modal">
+    <form method="dialog" class="modal-body" id="catalogForm">
+      <button class="close" value="cancel" aria-label="Chiudi">×</button>
+      <h2 id="catalogModalTitle">Aggiungi elemento</h2>
+      <label>Nome<input id="catalogName" required></label>
+      <label id="catalogValueWrap" class="hidden">Valore della soglia<input id="catalogValue" type="number" min="0" step="0.01"></label>
+      <label id="catalogSlugWrap" class="hidden">Codice reparto<input id="catalogSlug" placeholder="viene creato automaticamente"></label>
+      <label class="check-row"><input id="catalogActive" type="checkbox" checked> Elemento attivo</label>
+      <button type="submit" class="primary">Salva su Supabase</button>
+    </form>
+  </dialog>
   <div id="toast" class="toast hidden"></div>
 
   <script src="config.js"></script>
