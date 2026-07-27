@@ -1,0 +1,4 @@
+window.DPZ_INVENTORY_CONFIG = {
+  supabaseUrl: "https://fgkxunzlpnuyokycojtj.supabase.co",
+  supabaseAnonKey: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJIUzI1NiIsInJlZiI6ImZna3h1bnpscG51eW9reWNvanRqIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODUxNTE4NTUsImV4cCI6MjEwMDcyNzg1NX0.1bo1iawCSr8wRsfExPPtVIcFJQTSc-cv5RNHrJwJTQs"
+};

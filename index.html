@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+  <meta name="theme-color" content="#132238">
+  <title>DPZ Inventario</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="app">
+    <header class="topbar">
+      <div>
+        <div class="brand">DPZ INVENTARIO</div>
+        <div id="roleSubtitle" class="subtitle">Seleziona il reparto</div>
+      </div>
+      <div class="top-actions">
+        <button id="syncBtn" class="icon-btn" title="Aggiorna">↻</button>
+        <button id="changeRoleBtn" class="ghost hidden">Cambia accesso</button>
+      </div>
+    </header>
+
+    <main>
+      <section id="roleView" class="view active">
+        <div class="hero-card">
+          <h1>Come vuoi entrare?</h1>
+          <p>Ogni reparto vede il proprio inventario. Il proprietario vede richieste, acquisti e impostazioni.</p>
+          <div class="role-grid">
+            <button class="role-card owner" data-role="owner"><span>👤</span><b>Proprietario</b><small>Dashboard e acquisti</small></button>
+            <button class="role-card" data-role="cucina"><span>🍳</span><b>Cucina</b><small>Inventario cucina</small></button>
+            <button class="role-card" data-role="pizzeria"><span>🍕</span><b>Pizzeria</b><small>Inventario pizzeria</small></button>
+            <button class="role-card" data-role="bancone"><span>🥤</span><b>Bancone</b><small>Inventario bancone</small></button>
+          </div>
+        </div>
+      </section>
+
+      <section id="departmentView" class="view">
+        <nav class="tabs">
+          <button class="tab active" data-dept-tab="inventory">Inventario</button>
+          <button class="tab" data-dept-tab="requests">Le mie richieste</button>
+        </nav>
+
+        <div id="deptInventoryPanel" class="panel active">
+          <div class="toolbar">
+            <input id="deptSearch" class="search" placeholder="Cerca prodotto…" autocomplete="off">
+            <select id="deptCategoryFilter"><option value="">Tutte le categorie</option></select>
+            <select id="deptStatusFilter">
+              <option value="">Tutti</option>
+              <option value="low">Sotto soglia</option>
+              <option value="ok">Disponibili</option>
+            </select>
+          </div>
+          <div class="summary-row">
+            <div class="metric"><b id="deptProductCount">0</b><span>Prodotti</span></div>
+            <div class="metric danger"><b id="deptLowCount">0</b><span>Sotto soglia</span></div>
+            <div class="metric"><b id="deptOpenRequests">0</b><span>Richieste aperte</span></div>
+          </div>
+          <div class="section-actions">
+            <button id="saveDailyBtn" class="primary">Salva inventario di oggi</button>
+            <span id="lastDailyText" class="muted"></span>
+          </div>
+          <div id="inventoryGroups" class="inventory-groups"></div>
+        </div>
+
+        <div id="deptRequestsPanel" class="panel">
+          <div class="section-head">
+            <div><h2>Richieste del reparto</h2><p>Richieste inviate e stato degli acquisti.</p></div>
+          </div>
+          <div id="deptRequestsList" class="request-list"></div>
+        </div>
+      </section>
+
+      <section id="ownerView" class="view">
+        <nav class="tabs owner-tabs">
+          <button class="tab active" data-owner-tab="dashboard">Dashboard</button>
+          <button class="tab" data-owner-tab="shopping">Acquisti</button>
+          <button class="tab" data-owner-tab="products">Prodotti</button>
+          <button class="tab" data-owner-tab="history">Storico</button>
+        </nav>
+
+        <div id="ownerDashboardPanel" class="panel active">
+          <div class="summary-row owner-summary">
+            <div class="metric danger"><b id="ownerLowCount">0</b><span>Sotto soglia</span></div>
+            <div class="metric warning"><b id="ownerUrgentCount">0</b><span>Urgenti</span></div>
+            <div class="metric"><b id="ownerOpenCount">0</b><span>Da acquistare</span></div>
+            <div class="metric success"><b id="ownerDoneToday">0</b><span>Completate oggi</span></div>
+          </div>
+          <div class="dashboard-grid">
+            <article class="card">
+              <div class="section-head"><div><h2>Richieste più urgenti</h2><p>Prima quelle con scadenza vicina.</p></div></div>
+              <div id="urgentRequests"></div>
+            </article>
+            <article class="card">
+              <div class="section-head"><div><h2>Situazione reparti</h2><p>Scorte e richieste aperte.</p></div></div>
+              <div id="departmentSummary"></div>
+            </article>
+          </div>
+        </div>
+
+        <div id="ownerShoppingPanel" class="panel">
+          <div class="section-head shopping-head">
+            <div><h2>Lista acquisti</h2><p>Raggruppata per luogo di acquisto e prodotto.</p></div>
+            <div class="toolbar compact">
+              <select id="shoppingLocationFilter"><option value="">Tutti i luoghi</option></select>
+              <select id="shoppingPriorityFilter">
+                <option value="">Tutte le priorità</option>
+                <option value="urgent">Urgente</option>
+                <option value="high">Alta</option>
+                <option value="normal">Normale</option>
+                <option value="planned">Programmata</option>
+              </select>
+            </div>
+          </div>
+          <div id="shoppingGroups" class="shopping-groups"></div>
+        </div>
+
+        <div id="ownerProductsPanel" class="panel">
+          <div class="section-head">
+            <div><h2>Gestione prodotti</h2><p>Categoria, luogo di acquisto, reparti e soglie.</p></div>
+            <button id="newProductBtn" class="primary">+ Nuovo prodotto</button>
+          </div>
+          <div class="toolbar">
+            <input id="ownerProductSearch" class="search" placeholder="Cerca prodotto…">
+            <select id="ownerDeptFilter"><option value="">Tutti i reparti</option><option value="cucina">Cucina</option><option value="pizzeria">Pizzeria</option><option value="bancone">Bancone</option></select>
+          </div>
+          <div id="ownerProductList" class="product-admin-list"></div>
+        </div>
+
+        <div id="ownerHistoryPanel" class="panel">
+          <div class="section-head"><div><h2>Storico</h2><p>Movimenti di magazzino, inventari giornalieri e acquisti.</p></div></div>
+          <div class="toolbar">
+            <select id="historyTypeFilter"><option value="">Tutti i movimenti</option><option value="consume">Scarichi</option><option value="restock">Carichi</option><option value="count">Inventari</option><option value="adjust">Rettifiche</option></select>
+          </div>
+          <div id="historyList" class="history-list"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="modalBackdrop" class="modal-backdrop hidden"></div>
+
+  <dialog id="stockModal" class="modal">
+    <form method="dialog" class="modal-body" id="stockForm">
+      <button class="close" value="cancel" aria-label="Chiudi">×</button>
+      <h2 id="stockModalTitle">Scarica dal magazzino</h2>
+      <p id="stockModalSubtitle" class="muted"></p>
+      <label>Quantità da scaricare
+        <div class="stepper"><button type="button" data-step-target="stockQty" data-step="-1">−</button><input id="stockQty" type="number" min="0.01" step="0.01" value="1"><button type="button" data-step-target="stockQty" data-step="1">+</button></div>
+      </label>
+      <label>Nota facoltativa<textarea id="stockNote" rows="3" placeholder="Esempio: usati per il servizio di stasera"></textarea></label>
+      <button id="confirmStockBtn" type="submit" class="danger-btn">Scarica</button>
+    </form>
+  </dialog>
+
+  <dialog id="requestModal" class="modal">
+    <form method="dialog" class="modal-body" id="requestForm">
+      <button class="close" value="cancel" aria-label="Chiudi">×</button>
+      <h2>Richiedi acquisto</h2>
+      <p id="requestProductName" class="muted"></p>
+      <label>Quantità richiesta
+        <div class="stepper"><button type="button" data-step-target="requestQty" data-step="-1">−</button><input id="requestQty" type="number" min="0.01" step="0.01" value="1"><button type="button" data-step-target="requestQty" data-step="1">+</button></div>
+      </label>
+      <label>Serve entro<input id="requestDueDate" type="date" required></label>
+      <label>Priorità<select id="requestPriority"><option value="urgent">🔴 Urgente</option><option value="high">🟠 Alta</option><option value="normal" selected>🟡 Normale</option><option value="planned">🔵 Programmata</option></select></label>
+      <label>Note<textarea id="requestNote" rows="3" placeholder="Formato, marca, confezione…"></textarea></label>
+      <button type="submit" class="primary">Invia richiesta</button>
+    </form>
+  </dialog>
+
+  <dialog id="purchaseModal" class="modal">
+    <form method="dialog" class="modal-body" id="purchaseForm">
+      <button class="close" value="cancel" aria-label="Chiudi">×</button>
+      <h2>Registra acquisto</h2>
+      <p id="purchaseRequestText" class="muted"></p>
+      <label>Quantità acquistata
+        <div class="stepper"><button type="button" data-step-target="purchaseQty" data-step="-1">−</button><input id="purchaseQty" type="number" min="0.01" step="0.01" value="1"><button type="button" data-step-target="purchaseQty" data-step="1">+</button></div>
+      </label>
+      <label>Nota facoltativa<textarea id="purchaseNote" rows="3"></textarea></label>
+      <button type="submit" class="primary">Salva acquisto</button>
+    </form>
+  </dialog>
+
+  <dialog id="productModal" class="modal wide">
+    <form method="dialog" class="modal-body" id="productForm">
+      <button class="close" value="cancel" aria-label="Chiudi">×</button>
+      <h2 id="productModalTitle">Nuovo prodotto</h2>
+      <div class="form-grid">
+        <label>Nome prodotto<input id="productName" required></label>
+        <label>Unità di misura<input id="productUnit" placeholder="pezzi, kg, confezioni…" required></label>
+        <label>Categoria<select id="productCategory"></select></label>
+        <label>Luogo di acquisto<select id="productLocation"></select></label>
+      </div>
+      <fieldset>
+        <legend>Reparti e soglie</legend>
+        <div id="productDepartmentSettings"></div>
+      </fieldset>
+      <label class="check-row"><input id="productActive" type="checkbox" checked> Prodotto attivo</label>
+      <button type="submit" class="primary">Salva prodotto</button>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="config.js"></script>
+  <script type="module" src="app.js"></script>
+<script>if("serviceWorker" in navigator){window.addEventListener("load",()=>navigator.serviceWorker.register("./service-worker.js"));}</script>
+</body>
+</html>
