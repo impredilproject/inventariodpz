@@ -83,3 +83,14 @@ main{padding:clamp(12px,2vw,24px);max-width:1600px;margin:auto}.view{display:non
 .shopping-total small{display:block;color:var(--muted);font-size:11px;font-weight:700;margin-top:2px}
 .history-qty small{display:block;color:var(--muted);font-size:10px;text-align:right;font-weight:700}
 @media(max-width:700px){.shopping-buttons{grid-column:1/-1;width:100%}.shopping-buttons button{flex:1}.request-actions .cancel-request-btn{width:100%}}
+
+
+/* V7: inventario giornaliero diretto, eliminazione definitiva e stato Realtime */
+.sync-status{display:inline-flex;align-items:center;gap:5px;border-radius:999px;padding:5px 8px;font-size:11px;font-weight:850;background:#334155;color:#fff;white-space:nowrap}
+.sync-status::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}.sync-status.online{background:#174f3b;color:#a7f3d0}.sync-status.syncing{background:#614b16;color:#fde68a}.sync-status.offline{background:#5f2525;color:#fecaca}
+.inventory-help{font-size:11px;color:var(--muted);margin-top:6px;max-width:430px}.stock-card.dirty{box-shadow:0 0 0 2px rgba(45,102,223,.22);border-color:#84a8ef}
+.daily-count-row{display:grid;grid-template-columns:44px minmax(0,1fr) 44px;gap:8px;align-items:end}.daily-count-row>button{height:48px;border:1px solid var(--line);border-radius:11px;background:#edf2f8;font-size:25px;font-weight:900;color:var(--navy)}
+.daily-count-row label{display:flex;flex-direction:column;gap:4px;font-size:11px;color:var(--muted);font-weight:750}.daily-count-row input{width:100%;height:48px;padding:7px 10px;text-align:center;font-size:22px;font-weight:900;border:2px solid #d8e0eb;border-radius:11px}
+.previous-count{display:flex;align-items:center;gap:6px;flex-wrap:wrap;color:var(--muted);font-size:11px}.previous-count span{background:#eaf1ff;color:#2458bd;border-radius:999px;padding:3px 7px;font-weight:850}.card-actions.single{grid-template-columns:1fr}
+.delete-request-btn{border:0;border-radius:9px;padding:8px 11px;background:#b42323;color:#fff;font-weight:850}.delete-request-btn.compact{padding:7px 9px;font-size:11px}
+@media(max-width:700px){.sync-status{font-size:10px;padding:4px 6px}.request-actions .delete-request-btn{width:100%}}

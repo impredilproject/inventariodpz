@@ -59,7 +59,8 @@ const state = {
   products:[],
   requests:[],
   movements:[],
-  selectedStock:null,
+  inventoryDraft:new Map(),
+  inventoryDirty:new Set(),
   selectedRequestProduct:null,
   selectedPurchaseRequest:null,
   editingProduct:null,
@@ -80,6 +81,20 @@ function setLoading(button, on) {
   if (!button) return;
   button.disabled = on;
   button.classList.toggle('loading', on);
+}
+
+function setSyncStatus(status, label = '') {
+  const el = $('#syncStatus');
+  if (!el) return;
+  el.className = `sync-status ${status}`;
+  el.textContent = label || ({online:'Online', syncing:'Sincronizzazione…', offline:'Offline'}[status] || status);
+}
+
+async function refreshAfterResume() {
+  if (!state.user || document.hidden) return;
+  setSyncStatus('syncing');
+  await loadData();
+  if (navigator.onLine) setSyncStatus('online');
 }
 
 function showView(id) {
@@ -246,6 +261,7 @@ async function loadData() {
     state.products = products.data || [];
     state.requests = requests.data || [];
     state.movements = movements.data || [];
+    syncInventoryDraft(false);
     populateFilters();
     renderRoleCards();
     if (state.role) renderCurrent();
@@ -262,19 +278,28 @@ function subscribeRealtime() {
   const tables = [
     'inventory_product_departments', 'inventory_requests', 'inventory_products',
     'inventory_departments', 'inventory_categories', 'inventory_purchase_locations',
-    'inventory_units', 'inventory_threshold_presets'
+    'inventory_units', 'inventory_threshold_presets', 'inventory_daily_counts',
+    'inventory_stock_movements', 'inventory_purchase_events'
   ];
-  let channel = db.channel(`dpz-inventory-v6-live-${state.user?.id || 'user'}`);
+  setSyncStatus(navigator.onLine ? 'syncing' : 'offline');
+  let channel = db.channel(`dpz-inventory-v7-live-${state.user?.id || 'user'}`);
   tables.forEach(table => {
     channel = channel.on('postgres_changes', {event:'*', schema:'public', table}, debouncedReload);
   });
-  state.realtimeChannel = channel.subscribe();
+  state.realtimeChannel = channel.subscribe(status => {
+    if (status === 'SUBSCRIBED') setSyncStatus('online');
+    else if (['CHANNEL_ERROR','TIMED_OUT','CLOSED'].includes(status)) setSyncStatus('offline');
+  });
 }
 
 let reloadTimer;
 function debouncedReload() {
+  setSyncStatus('syncing');
   clearTimeout(reloadTimer);
-  reloadTimer = setTimeout(loadData, 350);
+  reloadTimer = setTimeout(async () => {
+    await loadData();
+    if (navigator.onLine) setSyncStatus('online');
+  }, 120);
 }
 
 function bindStaticEvents() {
@@ -308,12 +333,15 @@ function bindStaticEvents() {
   $('#newProductBtn').onclick = () => openProductModal();
   $('#productHasPackageContent').onchange = togglePackageContentFields;
   $('#productUnit').onchange = updatePackageQuantityLabel;
-  $('#stockForm').addEventListener('submit', submitStock);
   $('#requestForm').addEventListener('submit', submitRequest);
   $('#purchaseForm').addEventListener('submit', submitPurchase);
   $('#productForm').addEventListener('submit', submitProduct);
   $('#catalogForm').addEventListener('submit', submitCatalogItem);
   $$('[data-step-target]').forEach(b => b.onclick = () => stepInput(b.dataset.stepTarget, Number(b.dataset.step)));
+  window.addEventListener('online', () => { setSyncStatus('syncing'); subscribeRealtime(); refreshAfterResume(); });
+  window.addEventListener('offline', () => setSyncStatus('offline'));
+  window.addEventListener('focus', refreshAfterResume);
+  document.addEventListener('visibilitychange', refreshAfterResume);
 }
 
 function stepInput(id, delta) {
@@ -353,6 +381,7 @@ function chooseArea(area) {
     if (!dept || dept.active === false) return toast('Reparto non disponibile');
     state.activeArea = area;
     state.department = dept;
+    syncInventoryDraft(true);
     $('#roleSubtitle').textContent = `Inventario ${dept.name}`;
     showView('departmentView');
     activatePanel('dept', 'inventory');
@@ -362,8 +391,11 @@ function chooseArea(area) {
 }
 
 function showAreaChooser() {
+  if (state.inventoryDirty.size && !confirm('Ci sono quantità modificate ma non salvate. Vuoi uscire dal reparto e perdere le modifiche?')) return;
   state.activeArea = null;
   state.department = null;
+  state.inventoryDraft.clear();
+  state.inventoryDirty.clear();
   $('#roleSubtitle').textContent = state.role === 'owner' ? 'Accesso Proprietario — scegli area' : 'Accesso Staff — scegli reparto';
   $('#changeAreaBtn').classList.add('hidden');
   showView('roleView');
@@ -415,6 +447,40 @@ function filteredDeptProducts(products) {
   });
 }
 
+function syncInventoryDraft(force = false) {
+  if (!state.department) return;
+  const valid = new Set();
+  deptProducts().forEach(p => {
+    const link = productLink(p, state.department.id);
+    valid.add(p.id);
+    if (force || !state.inventoryDirty.has(p.id) || !state.inventoryDraft.has(p.id)) {
+      state.inventoryDraft.set(p.id, wholeQuantity(link?.stock || 0, 0));
+    }
+  });
+  [...state.inventoryDraft.keys()].forEach(id => { if (!valid.has(id)) state.inventoryDraft.delete(id); });
+  [...state.inventoryDirty].forEach(id => { if (!valid.has(id)) state.inventoryDirty.delete(id); });
+}
+
+function draftQuantity(productId) {
+  if (state.inventoryDraft.has(productId)) return state.inventoryDraft.get(productId);
+  const p = state.products.find(x => x.id === productId);
+  return wholeQuantity(productLink(p, state.department.id)?.stock || 0, 0);
+}
+
+function setDraftQuantity(productId, value) {
+  const p = state.products.find(x => x.id === productId);
+  const link = productLink(p, state.department.id);
+  const amount = wholeQuantity(value, 0);
+  state.inventoryDraft.set(productId, amount);
+  if (amount === wholeQuantity(link?.stock || 0, 0)) state.inventoryDirty.delete(productId);
+  else state.inventoryDirty.add(productId);
+  renderInventory(deptProducts());
+}
+
+function adjustDraftQuantity(productId, delta) {
+  setDraftQuantity(productId, draftQuantity(productId) + delta);
+}
+
 function renderInventory(products) {
   const filtered = filteredDeptProducts(products);
   const groups = new Map();
@@ -433,49 +499,18 @@ function renderInventory(products) {
     state.collapsed.has(k) ? state.collapsed.delete(k) : state.collapsed.add(k);
     renderInventory(products);
   });
-  $$('[data-adjust]').forEach(b => b.onclick = () => quickAdjust(b.dataset.adjust, Number(b.dataset.delta)));
-  $$('[data-consume]').forEach(b => b.onclick = () => openStockModal(b.dataset.consume));
+  $$('[data-count-step]').forEach(b => b.onclick = () => adjustDraftQuantity(b.dataset.countStep, Number(b.dataset.delta)));
+  $$('[data-count-input]').forEach(input => input.onchange = () => setDraftQuantity(input.dataset.countInput, input.value));
   $$('[data-request]').forEach(b => b.onclick = () => openRequestModal(b.dataset.request));
 }
 
 function stockCard(p) {
   const l = productLink(p, state.department.id);
-  const low = Number(l.stock) <= Number(l.min_threshold);
-  const pack = packageDescription(p, l.stock);
-  return `<article class="stock-card ${low ? 'low' : ''}"><div class="stock-head"><div><div class="stock-name">${esc(p.name)}</div><div class="stock-meta">${esc(p.location?.name || 'Luogo non impostato')} · soglia ${qty(l.min_threshold)} ${esc(p.unit)}</div>${pack ? `<div class="package-info">${esc(pack)}</div>` : ''}</div><span class="status-pill ${low ? 'low' : ''}">${low ? 'SOTTO SOGLIA' : 'OK'}</span></div><div class="stock-value-row"><div class="stock-value">${qty(l.stock)} <small>${esc(p.unit)}</small></div><div class="quick-stepper"><button data-adjust="${p.id}" data-delta="-1">−</button><button data-adjust="${p.id}" data-delta="1">+</button></div></div><div class="card-actions"><button class="consume-btn" data-consume="${p.id}">Scarica dal magazzino</button><button class="request-btn" data-request="${p.id}">Richiedi acquisto</button></div></article>`;
-}
-
-async function quickAdjust(productId, delta) {
-  const { error } = await db.rpc('inventory_change_stock', {p_product_id:productId, p_department_id:state.department.id, p_delta:delta, p_movement_type:'adjust', p_note:'Rettifica rapida'});
-  if (error) return toast(error.message, 4500);
-  await loadData();
-}
-
-function openStockModal(productId) {
-  const p = state.products.find(x => x.id === productId);
-  const l = productLink(p, state.department.id);
-  state.selectedStock = {p, l};
-  $('#stockModalTitle').textContent = 'Scarica dal magazzino';
-  $('#stockModalSubtitle').textContent = `${p.name} · disponibili ${qty(l.stock)} ${p.unit}${packageDescription(p, l.stock) ? ' · ' + packageDescription(p, l.stock) : ''}`;
-  $('#stockQty').value = 1;
-  $('#stockNote').value = '';
-  $('#stockModal').showModal();
-}
-
-async function submitStock(e) {
-  e.preventDefault();
-  const amount = wholeQuantity($('#stockQty').value);
-  if (!amount || amount <= 0) return;
-  const {p} = state.selectedStock;
-  const { error } = await db.rpc('inventory_change_stock', {p_product_id:p.id, p_department_id:state.department.id, p_delta:-amount, p_movement_type:'consume', p_note:$('#stockNote').value.trim()});
-  if (error) return toast(error.message, 4500);
-  $('#stockModal').close();
-  await loadData();
-  const updated = productLink(state.products.find(x => x.id === p.id), state.department.id);
-  toast('Scarico registrato');
-  if (Number(updated.stock) <= Number(updated.min_threshold) && confirm(`${p.name} è sotto la soglia minima. Vuoi creare una richiesta di acquisto?`)) {
-    openRequestModal(p.id, Math.max(1, Math.ceil(Number(updated.min_threshold) - Number(updated.stock))));
-  }
+  const current = draftQuantity(p.id);
+  const low = Number(current) <= Number(l.min_threshold);
+  const pack = packageDescription(p, current);
+  const dirty = state.inventoryDirty.has(p.id);
+  return `<article class="stock-card ${low ? 'low' : ''} ${dirty ? 'dirty' : ''}"><div class="stock-head"><div><div class="stock-name">${esc(p.name)}</div><div class="stock-meta">${esc(p.location?.name || 'Luogo non impostato')} · soglia ${qty(l.min_threshold)} ${esc(p.unit)}</div>${pack ? `<div class="package-info">${esc(pack)}</div>` : ''}</div><span class="status-pill ${low ? 'low' : ''}">${low ? 'SOTTO SOGLIA' : 'OK'}</span></div><div class="daily-count-row"><button data-count-step="${p.id}" data-delta="-1" aria-label="Diminuisci">−</button><label><span>Quantità rimasta</span><input data-count-input="${p.id}" type="number" min="0" step="1" inputmode="numeric" value="${current}"></label><button data-count-step="${p.id}" data-delta="1" aria-label="Aumenta">+</button></div><div class="previous-count">Ultimo valore salvato: <b>${qty(l.stock)} ${esc(p.unit)}</b>${dirty ? '<span>Modificato</span>' : ''}</div><div class="card-actions single"><button class="request-btn" data-request="${p.id}">Richiedi acquisto</button></div></article>`;
 }
 
 function openRequestModal(productId, suggested = 1) {
@@ -510,24 +545,27 @@ async function submitRequest(e) {
 function renderDeptRequests() {
   const rows = state.requests.filter(r => r.department_id === state.department.id);
   $('#deptRequestsList').innerHTML = rows.map(requestCard).join('') || '<div class="empty">Nessuna richiesta inviata.</div>';
-  $$('[data-cancel-request]').forEach(b => b.onclick = () => cancelRequest(b.dataset.cancelRequest));
+  $$('[data-delete-request]').forEach(b => b.onclick = () => deleteRequest(b.dataset.deleteRequest));
 }
 
 function requestCard(r) {
   const requestedEquivalent = packageEquivalent(r.product, r.requested_qty);
   const purchasedEquivalent = packageEquivalent(r.product, r.purchased_qty);
-  const canCancel = ['open','partial'].includes(r.status);
-  return `<article class="request-card ${r.status === 'cancelled' ? 'cancelled' : ''}"><div class="request-top"><div><div class="request-title">${esc(r.product?.name)}</div><small class="muted">Creata ${fmtDateTime(r.created_at)}</small></div><span class="priority ${r.priority}">${priorityLabels[r.priority]}</span></div><div class="request-details"><span>Richiesti<b>${qty(r.requested_qty)} ${esc(r.product?.unit)}</b>${requestedEquivalent ? `<small>${esc(requestedEquivalent)}</small>` : ''}</span><span>Acquistati<b>${qty(r.purchased_qty)} ${esc(r.product?.unit)}</b>${purchasedEquivalent ? `<small>${esc(purchasedEquivalent)}</small>` : ''}</span><span>Servono entro<b>${fmtDate(r.due_date)}</b></span><span>Stato<b class="status-${r.status}">${statusLabels[r.status]}</b></span></div>${r.notes ? `<p class="muted">${esc(r.notes)}</p>` : ''}${canCancel ? `<div class="request-actions"><button class="cancel-request-btn" data-cancel-request="${r.id}">Annulla richiesta</button></div>` : ''}</article>`;
+  const canDelete = Number(r.purchased_qty || 0) === 0 && r.status !== 'completed';
+  return `<article class="request-card ${r.status === 'cancelled' ? 'cancelled' : ''}"><div class="request-top"><div><div class="request-title">${esc(r.product?.name)}</div><small class="muted">Creata ${fmtDateTime(r.created_at)}</small></div><span class="priority ${r.priority}">${priorityLabels[r.priority]}</span></div><div class="request-details"><span>Richiesti<b>${qty(r.requested_qty)} ${esc(r.product?.unit)}</b>${requestedEquivalent ? `<small>${esc(requestedEquivalent)}</small>` : ''}</span><span>Acquistati<b>${qty(r.purchased_qty)} ${esc(r.product?.unit)}</b>${purchasedEquivalent ? `<small>${esc(purchasedEquivalent)}</small>` : ''}</span><span>Servono entro<b>${fmtDate(r.due_date)}</b></span><span>Stato<b class="status-${r.status}">${statusLabels[r.status]}</b></span></div>${r.notes ? `<p class="muted">${esc(r.notes)}</p>` : ''}${canDelete ? `<div class="request-actions"><button class="delete-request-btn" data-delete-request="${r.id}">Elimina definitivamente</button></div>` : ''}</article>`;
 }
 
-async function cancelRequest(id) {
+async function deleteRequest(id) {
   const r = state.requests.find(x => x.id === id);
-  if (!r || !['open','partial'].includes(r.status)) return;
-  if (!confirm(`Annullare la richiesta di ${r.product?.name || 'questo prodotto'}?`)) return;
-  const { error } = await db.rpc('inventory_cancel_request', {p_request_id:id});
+  if (!r) return;
+  if (Number(r.purchased_qty || 0) > 0) return toast('Non puoi eliminare una richiesta con acquisti registrati', 4500);
+  if (!confirm(`Eliminare definitivamente la richiesta di ${r.product?.name || 'questo prodotto'}? Questa operazione non si può annullare.`)) return;
+  setSyncStatus('syncing');
+  const { error } = await db.rpc('inventory_delete_request', {p_request_id:id});
   if (error) return toast(error.message, 4500);
   await loadData();
-  toast('Richiesta annullata');
+  setSyncStatus('online');
+  toast('Richiesta eliminata definitivamente');
 }
 
 async function renderLastDaily() {
@@ -537,11 +575,26 @@ async function renderLastDaily() {
 
 async function saveDailySnapshot() {
   const btn = $('#saveDailyBtn');
+  $$('[data-count-input]').forEach(input => {
+    const amount = wholeQuantity(input.value, 0);
+    state.inventoryDraft.set(input.dataset.countInput, amount);
+  });
+  const counts = deptProducts().map(p => ({product_id:p.id, quantity:draftQuantity(p.id)}));
+  if (!counts.length) return toast('Non ci sono prodotti da salvare');
   setLoading(btn, true);
-  const { error } = await db.rpc('inventory_save_daily_snapshot', {p_department_id:state.department.id, p_counted_on:todayISO()});
+  setSyncStatus('syncing');
+  const { error } = await db.rpc('inventory_save_daily_inventory', {
+    p_department_id:state.department.id,
+    p_counts:counts,
+    p_counted_on:todayISO()
+  });
   setLoading(btn, false);
-  if (error) return toast(error.message, 4500);
-  toast('Inventario di oggi salvato');
+  if (error) { setSyncStatus(navigator.onLine ? 'online' : 'offline'); return toast(error.message, 4500); }
+  state.inventoryDirty.clear();
+  await loadData();
+  syncInventoryDraft(true);
+  setSyncStatus('online');
+  toast('Inventario di oggi salvato e sincronizzato');
   renderLastDaily();
 }
 
@@ -588,13 +641,13 @@ function renderShopping() {
   });
   $('#shoppingGroups').innerHTML = [...locations.entries()].map(([loc, products]) => `<section class="shopping-location"><div class="shopping-location-head"><h3>${esc(loc)}</h3><b>${[...products.values()].reduce((n, g) => n + g.rows.length, 0)} richieste</b></div><div class="shopping-location-content">${[...products.values()].map(shoppingProduct).join('')}</div></section>`).join('') || '<div class="empty">Nessun prodotto da acquistare con questi filtri.</div>';
   $$('[data-purchase]').forEach(b => b.onclick = () => openPurchaseModal(b.dataset.purchase));
-  $$('[data-owner-cancel-request]').forEach(b => b.onclick = () => cancelRequest(b.dataset.ownerCancelRequest));
+  $$('[data-owner-delete-request]').forEach(b => b.onclick = () => deleteRequest(b.dataset.ownerDeleteRequest));
 }
 
 function shoppingProduct(g) {
   const total = g.rows.reduce((s, r) => s + remaining(r), 0);
   const totalEquivalent = packageEquivalent(g.product, total);
-  return `<article class="shopping-item"><div class="shopping-product-head"><div><b>${esc(g.product.name)}</b><div class="muted">${g.rows.length > 1 ? 'Richieste accorpate, dettagli separati' : 'Una richiesta'}${packageDescription(g.product) ? ' · ' + esc(packageDescription(g.product)) : ''}</div></div><div class="shopping-total">${qty(total)} ${esc(g.product.unit)}${totalEquivalent ? `<small>${esc(totalEquivalent)}</small>` : ''}</div></div><div class="detail-lines">${g.rows.map(r => { const eq = packageEquivalent(r.product, remaining(r)); return `<div class="shopping-line"><span><b>${esc(r.department?.name)}</b> · ${qty(remaining(r))} ${esc(r.product?.unit)}${eq ? `<small>${esc(eq)}</small>` : ''}</span><span>${fmtDate(r.due_date)}</span><span class="priority ${r.priority}">${priorityLabels[r.priority]}</span><div class="shopping-buttons"><button class="buy-btn" data-purchase="${r.id}">Acquistato</button><button class="cancel-request-btn compact" data-owner-cancel-request="${r.id}">Annulla</button></div></div>`; }).join('')}</div></article>`;
+  return `<article class="shopping-item"><div class="shopping-product-head"><div><b>${esc(g.product.name)}</b><div class="muted">${g.rows.length > 1 ? 'Richieste accorpate, dettagli separati' : 'Una richiesta'}${packageDescription(g.product) ? ' · ' + esc(packageDescription(g.product)) : ''}</div></div><div class="shopping-total">${qty(total)} ${esc(g.product.unit)}${totalEquivalent ? `<small>${esc(totalEquivalent)}</small>` : ''}</div></div><div class="detail-lines">${g.rows.map(r => { const eq = packageEquivalent(r.product, remaining(r)); return `<div class="shopping-line"><span><b>${esc(r.department?.name)}</b> · ${qty(remaining(r))} ${esc(r.product?.unit)}${eq ? `<small>${esc(eq)}</small>` : ''}</span><span>${fmtDate(r.due_date)}</span><span class="priority ${r.priority}">${priorityLabels[r.priority]}</span><div class="shopping-buttons"><button class="buy-btn" data-purchase="${r.id}">Acquistato</button>${Number(r.purchased_qty || 0) === 0 ? `<button class="delete-request-btn compact" data-owner-delete-request="${r.id}">Elimina</button>` : ``}</div></div>`; }).join('')}</div></article>`;
 }
 
 function openPurchaseModal(id) {
