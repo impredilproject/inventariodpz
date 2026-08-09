@@ -129,3 +129,7 @@ main{padding:clamp(12px,2vw,24px);max-width:1600px;margin:auto}.view{display:non
 .layout-actions button{min-width:34px;padding:7px 9px}
 .danger-text{color:#ff8e8e}
 @media(max-width:640px){.layout-row{align-items:flex-start}.layout-actions{flex-wrap:wrap;justify-content:flex-end}.layout-add-product{align-items:stretch}.layout-add-product select{min-width:0}}
+
+/* V7.5 - autosalvataggio inventario */
+.stock-card.dirty{outline:2px solid rgba(255,255,255,.18)}
+.stock-card.dirty .previous-count span::before{content:"Salvataggio… ";font-weight:700}

@@ -64,6 +64,8 @@ const state = {
   layoutLinks:[],
   inventoryDraft:new Map(),
   inventoryDirty:new Set(),
+  inventoryAutoSaveTimers:new Map(),
+  inventorySaving:new Set(),
   selectedRequestProduct:null,
   selectedPurchaseRequest:null,
   editingProduct:null,
@@ -319,6 +321,11 @@ function debouncedReload() {
 }
 
 function bindStaticEvents() {
+  $$('.modal .close').forEach(btn => btn.onclick = e => {
+    e.preventDefault();
+    e.stopPropagation();
+    btn.closest('dialog')?.close();
+  });
   $('#loginForm').addEventListener('submit', submitLogin);
   $('#logoutBtn').onclick = logout;
   $('#changeAreaBtn').onclick = showAreaChooser;
@@ -411,7 +418,7 @@ function chooseArea(area) {
 }
 
 function showAreaChooser() {
-  if (state.inventoryDirty.size && !confirm('Ci sono quantità modificate ma non salvate. Vuoi uscire dal reparto e perdere le modifiche?')) return;
+  if (state.inventoryDirty.size && !confirm('Ci sono quantità ancora in salvataggio. Attendi un istante oppure premi Salva tutto ora. Vuoi uscire comunque?')) return;
   state.activeArea = null;
   state.department = null;
   state.inventoryDraft.clear();
@@ -491,7 +498,7 @@ function draftQuantity(productId) {
   return inventoryQuantity(productLink(p, state.department.id)?.stock || 0, 0);
 }
 
-function setDraftQuantity(productId, value) {
+function setDraftQuantity(productId, value, autoSave = true) {
   const p = state.products.find(x => x.id === productId);
   const link = productLink(p, state.department.id);
   const amount = inventoryQuantity(value, 0);
@@ -499,6 +506,7 @@ function setDraftQuantity(productId, value) {
   if (amount === inventoryQuantity(link?.stock || 0, 0)) state.inventoryDirty.delete(productId);
   else state.inventoryDirty.add(productId);
   renderInventory(deptProducts());
+  if (autoSave && state.inventoryDirty.has(productId)) scheduleInventoryAutoSave(productId);
 }
 
 function adjustDraftQuantity(productId, delta) {
@@ -528,6 +536,59 @@ function linkedProductIds(dishId) {
 function productIsLinkedInCurrentDept(productId) {
   const dishIds = new Set(state.layoutDishes.filter(d => d.department_id === state.department?.id).map(d => d.id));
   return state.layoutLinks.some(l => l.product_id === productId && dishIds.has(l.dish_id));
+}
+
+function updateLocalSavedStock(productId, quantity) {
+  const p = state.products.find(x => x.id === productId);
+  const link = p ? productLink(p, state.department?.id) : null;
+  if (link) {
+    link.stock = quantity;
+    link.updated_at = new Date().toISOString();
+  }
+  state.inventoryDraft.set(productId, quantity);
+  state.inventoryDirty.delete(productId);
+}
+
+function scheduleInventoryAutoSave(productId, delay = 700) {
+  if (!state.department || !productId) return;
+  const oldTimer = state.inventoryAutoSaveTimers.get(productId);
+  if (oldTimer) clearTimeout(oldTimer);
+  const deptId = state.department.id;
+  const timer = setTimeout(() => saveInventoryProductNow(productId, deptId), delay);
+  state.inventoryAutoSaveTimers.set(productId, timer);
+}
+
+async function saveInventoryProductNow(productId, departmentId) {
+  state.inventoryAutoSaveTimers.delete(productId);
+  if (!state.department || state.department.id !== departmentId) return;
+  if (state.inventorySaving.has(productId)) {
+    scheduleInventoryAutoSave(productId, 350);
+    return;
+  }
+
+  const quantity = inventoryQuantity(state.inventoryDraft.get(productId), 0);
+  state.inventorySaving.add(productId);
+  setSyncStatus('syncing');
+
+  const { error } = await db.rpc('inventory_save_daily_inventory', {
+    p_department_id: departmentId,
+    p_counts: [{product_id: productId, quantity}],
+    p_counted_on: todayISO()
+  });
+
+  state.inventorySaving.delete(productId);
+
+  if (error) {
+    setSyncStatus(navigator.onLine ? 'online' : 'offline');
+    state.inventoryDirty.add(productId);
+    toast('Salvataggio automatico non riuscito: ' + error.message, 5000);
+    renderInventory(deptProducts());
+    return;
+  }
+
+  updateLocalSavedStock(productId, quantity);
+  setSyncStatus(navigator.onLine ? 'online' : 'offline');
+  renderInventory(deptProducts());
 }
 
 function renderInventory(products) {
@@ -583,7 +644,13 @@ function renderInventory(products) {
     renderInventory(products);
   });
   $$('[data-count-step]').forEach(b => b.onclick = () => adjustDraftQuantity(b.dataset.countStep, Number(b.dataset.delta)));
-  $$('[data-count-input]').forEach(input => input.onchange = () => setDraftQuantity(input.dataset.countInput, input.value));
+  $$('[data-count-input]').forEach(input => {
+    input.oninput = () => setDraftQuantity(input.dataset.countInput, input.value);
+    input.onchange = () => {
+      setDraftQuantity(input.dataset.countInput, input.value, false);
+      scheduleInventoryAutoSave(input.dataset.countInput, 120);
+    };
+  });
   $$('[data-request]').forEach(b => b.onclick = () => openRequestModal(b.dataset.request));
 }
 
@@ -658,6 +725,8 @@ async function renderLastDaily() {
 
 async function saveDailySnapshot() {
   const btn = $('#saveDailyBtn');
+  state.inventoryAutoSaveTimers.forEach(timer => clearTimeout(timer));
+  state.inventoryAutoSaveTimers.clear();
   $$('[data-count-input]').forEach(input => {
     const amount = inventoryQuantity(input.value, 0);
     state.inventoryDraft.set(input.dataset.countInput, amount);
