@@ -59,6 +59,9 @@ const state = {
   products:[],
   requests:[],
   movements:[],
+  layoutSections:[],
+  layoutDishes:[],
+  layoutLinks:[],
   inventoryDraft:new Map(),
   inventoryDirty:new Set(),
   selectedRequestProduct:null,
@@ -120,6 +123,12 @@ function wholeQuantity(value, minimum = 1) {
   const parsed = Number(value);
   if (!Number.isFinite(parsed)) return minimum;
   return Math.max(minimum, Math.round(parsed));
+}
+
+function inventoryQuantity(value, minimum = 0) {
+  const parsed = Number(String(value).replace(',', '.'));
+  if (!Number.isFinite(parsed)) return minimum;
+  return Math.max(minimum, Math.round(parsed * 1000) / 1000);
 }
 
 function packageContent(p) {
@@ -241,7 +250,7 @@ async function logout() {
 async function loadData() {
   try {
     state.loading = true;
-    const [deps, cats, locs, units, thresholds, products, requests, movements] = await Promise.all([
+    const [deps, cats, locs, units, thresholds, products, requests, movements, layoutSections, layoutDishes, layoutLinks] = await Promise.all([
       db.from('inventory_departments').select('*').order('sort_order').order('name'),
       db.from('inventory_categories').select('*').order('sort_order').order('name'),
       db.from('inventory_purchase_locations').select('*').order('sort_order').order('name'),
@@ -249,9 +258,12 @@ async function loadData() {
       db.from('inventory_threshold_presets').select('*').order('sort_order').order('value'),
       db.from('inventory_products').select(`*,category:inventory_categories(id,name),location:inventory_purchase_locations(id,name),unit_ref:inventory_units!inventory_products_unit_id_fkey(id,name),content_unit_ref:inventory_units!inventory_products_package_content_unit_id_fkey(id,name),departments:inventory_product_departments(*,department:inventory_departments(id,slug,name,active))`).order('name'),
       db.from('inventory_requests').select(`*,product:inventory_products(id,name,unit,purchase_location_id,package_content_quantity,package_content_unit_id,location:inventory_purchase_locations(id,name),content_unit_ref:inventory_units!inventory_products_package_content_unit_id_fkey(id,name)),department:inventory_departments(id,slug,name)`).order('created_at', {ascending:false}),
-      db.from('inventory_stock_movements').select(`*,product:inventory_products(id,name,unit,package_content_quantity,package_content_unit_id,content_unit_ref:inventory_units!inventory_products_package_content_unit_id_fkey(id,name)),department:inventory_departments(id,slug,name)`).order('created_at', {ascending:false}).limit(150)
+      db.from('inventory_stock_movements').select(`*,product:inventory_products(id,name,unit,package_content_quantity,package_content_unit_id,content_unit_ref:inventory_units!inventory_products_package_content_unit_id_fkey(id,name)),department:inventory_departments(id,slug,name)`).order('created_at', {ascending:false}).limit(150),
+      db.from('inventory_layout_sections').select('*').order('sort_order').order('name'),
+      db.from('inventory_layout_dishes').select('*').order('sort_order').order('name'),
+      db.from('inventory_layout_dish_products').select('*').order('sort_order')
     ]);
-    const err = [deps, cats, locs, units, thresholds, products, requests, movements].find(x => x.error)?.error;
+    const err = [deps, cats, locs, units, thresholds, products, requests, movements, layoutSections, layoutDishes, layoutLinks].find(x => x.error)?.error;
     if (err) throw err;
     state.departments = deps.data || [];
     state.categories = cats.data || [];
@@ -261,6 +273,9 @@ async function loadData() {
     state.products = products.data || [];
     state.requests = requests.data || [];
     state.movements = movements.data || [];
+    state.layoutSections = layoutSections.data || [];
+    state.layoutDishes = layoutDishes.data || [];
+    state.layoutLinks = layoutLinks.data || [];
     syncInventoryDraft(false);
     populateFilters();
     renderRoleCards();
@@ -279,7 +294,8 @@ function subscribeRealtime() {
     'inventory_product_departments', 'inventory_requests', 'inventory_products',
     'inventory_departments', 'inventory_categories', 'inventory_purchase_locations',
     'inventory_units', 'inventory_threshold_presets', 'inventory_daily_counts',
-    'inventory_stock_movements', 'inventory_purchase_events'
+    'inventory_stock_movements', 'inventory_purchase_events',
+    'inventory_layout_sections', 'inventory_layout_dishes', 'inventory_layout_dish_products'
   ];
   setSyncStatus(navigator.onLine ? 'syncing' : 'offline');
   let channel = db.channel(`dpz-inventory-v7-live-${state.user?.id || 'user'}`);
@@ -330,6 +346,10 @@ function bindStaticEvents() {
     .forEach(id => $('#' + id)?.addEventListener('input', renderCurrent));
   $('#ownerRoleCard').onclick = () => chooseArea('owner');
   $('#saveDailyBtn').onclick = saveDailySnapshot;
+  $('#deptNewProductBtn').onclick = openDepartmentProductModal;
+  $('#organizeInventoryBtn').onclick = openLayoutOrganizer;
+  $('#addLayoutSectionBtn').onclick = addLayoutSection;
+  $('#deptProductForm').addEventListener('submit', submitDepartmentProduct);
   $('#newProductBtn').onclick = () => openProductModal();
   $('#productHasPackageContent').onchange = togglePackageContentFields;
   $('#productUnit').onchange = updatePackageQuantityLabel;
@@ -413,6 +433,10 @@ function populateFilters() {
   const unitOptions = state.units.map(u => `<option value="${u.id}" ${u.active === false ? 'disabled' : ''}>${esc(u.name)}${u.active === false ? ' (disattivata)' : ''}</option>`).join('');
   $('#productUnit').innerHTML = unitOptions;
   $('#productPackageUnit').innerHTML = unitOptions;
+  $('#deptProductUnit').innerHTML = unitOptions;
+  $('#deptProductPackageUnit').innerHTML = unitOptions;
+  $('#deptProductCategory').innerHTML = state.categories.map(c => `<option value="${c.id}" ${c.active === false ? 'disabled' : ''}>${esc(c.name)}${c.active === false ? ' (disattivata)' : ''}</option>`).join('');
+  $('#deptProductLocation').innerHTML = state.locations.map(l => `<option value="${l.id}" ${l.active === false ? 'disabled' : ''}>${esc(l.name)}${l.active === false ? ' (disattivato)' : ''}</option>`).join('');
   $('#shoppingLocationFilter').innerHTML = '<option value="">Tutti i luoghi</option>' + activeLocs.map(l => `<option value="${l.id}">${esc(l.name)}</option>`).join('');
   $('#ownerDeptFilter').innerHTML = '<option value="">Tutti i reparti</option>' + activeDeps.map(d => `<option value="${d.id}">${esc(d.name)}</option>`).join('');
 }
@@ -454,7 +478,7 @@ function syncInventoryDraft(force = false) {
     const link = productLink(p, state.department.id);
     valid.add(p.id);
     if (force || !state.inventoryDirty.has(p.id) || !state.inventoryDraft.has(p.id)) {
-      state.inventoryDraft.set(p.id, wholeQuantity(link?.stock || 0, 0));
+      state.inventoryDraft.set(p.id, inventoryQuantity(link?.stock || 0, 0));
     }
   });
   [...state.inventoryDraft.keys()].forEach(id => { if (!valid.has(id)) state.inventoryDraft.delete(id); });
@@ -464,15 +488,15 @@ function syncInventoryDraft(force = false) {
 function draftQuantity(productId) {
   if (state.inventoryDraft.has(productId)) return state.inventoryDraft.get(productId);
   const p = state.products.find(x => x.id === productId);
-  return wholeQuantity(productLink(p, state.department.id)?.stock || 0, 0);
+  return inventoryQuantity(productLink(p, state.department.id)?.stock || 0, 0);
 }
 
 function setDraftQuantity(productId, value) {
   const p = state.products.find(x => x.id === productId);
   const link = productLink(p, state.department.id);
-  const amount = wholeQuantity(value, 0);
+  const amount = inventoryQuantity(value, 0);
   state.inventoryDraft.set(productId, amount);
-  if (amount === wholeQuantity(link?.stock || 0, 0)) state.inventoryDirty.delete(productId);
+  if (amount === inventoryQuantity(link?.stock || 0, 0)) state.inventoryDirty.delete(productId);
   else state.inventoryDirty.add(productId);
   renderInventory(deptProducts());
 }
@@ -481,19 +505,78 @@ function adjustDraftQuantity(productId, delta) {
   setDraftQuantity(productId, draftQuantity(productId) + delta);
 }
 
+function sectionForDept() {
+  if (!state.department) return [];
+  return state.layoutSections
+    .filter(s => s.department_id === state.department.id && s.active !== false)
+    .sort((a,b) => Number(a.sort_order||0)-Number(b.sort_order||0) || a.name.localeCompare(b.name));
+}
+
+function dishesForSection(sectionId) {
+  return state.layoutDishes
+    .filter(d => d.section_id === sectionId && d.active !== false)
+    .sort((a,b) => Number(a.sort_order||0)-Number(b.sort_order||0) || a.name.localeCompare(b.name));
+}
+
+function linkedProductIds(dishId) {
+  return state.layoutLinks
+    .filter(l => l.dish_id === dishId)
+    .sort((a,b) => Number(a.sort_order||0)-Number(b.sort_order||0))
+    .map(l => l.product_id);
+}
+
+function productIsLinkedInCurrentDept(productId) {
+  const dishIds = new Set(state.layoutDishes.filter(d => d.department_id === state.department?.id).map(d => d.id));
+  return state.layoutLinks.some(l => l.product_id === productId && dishIds.has(l.dish_id));
+}
+
 function renderInventory(products) {
-  const filtered = filteredDeptProducts(products);
-  const groups = new Map();
-  filtered.forEach(p => {
-    const n = p.category?.name || 'Senza categoria';
-    if (!groups.has(n)) groups.set(n, []);
-    groups.get(n).push(p);
-  });
-  const html = [...groups.entries()].map(([category, items]) => {
-    const collapsed = state.collapsed.has(category);
-    return `<section class="category-block"><button class="category-title" data-collapse="${esc(category)}"><span>${collapsed ? '▸' : '▾'} ${esc(category)}</span><small>${items.length} prodotti</small></button><div class="category-content ${collapsed ? 'hidden' : ''}">${items.map(stockCard).join('')}</div></section>`;
-  }).join('');
-  $('#inventoryGroups').innerHTML = html || '<div class="empty">Nessun prodotto trovato.</div>';
+  const allowed = new Map(filteredDeptProducts(products).map(p => [p.id,p]));
+  const sections = sectionForDept();
+
+  if (!sections.length) {
+    const fallback = [...allowed.values()];
+    $('#inventoryGroups').innerHTML = fallback.length
+      ? `<section class="menu-section-block"><div class="menu-section-title"><span>Da sistemare</span><small>${fallback.length}</small></div><div class="category-content">${fallback.map(stockCard).join('')}</div></section>`
+      : '<div class="empty">Nessun prodotto trovato.</div>';
+  } else {
+    let html = '';
+    sections.forEach(section => {
+      const dishes = dishesForSection(section.id);
+      let sectionHtml = '';
+      dishes.forEach(dish => {
+        const dishProducts = linkedProductIds(dish.id).map(id => allowed.get(id)).filter(Boolean);
+        if (!dishProducts.length) return;
+        const collapseKey = `dish:${dish.id}`;
+        const collapsed = state.collapsed.has(collapseKey);
+        sectionHtml += `<div class="dish-block">
+          <button class="dish-title" data-collapse="${esc(collapseKey)}">
+            <span>${collapsed ? '▸' : '▾'} ${esc(dish.name)}</span>
+            <small>${dishProducts.length}</small>
+          </button>
+          <div class="dish-products ${collapsed ? 'hidden' : ''}">${dishProducts.map(stockCard).join('')}</div>
+        </div>`;
+      });
+      if (sectionHtml) {
+        html += `<section class="menu-section-block">
+          <div class="menu-section-title"><span>${esc(section.name)}</span></div>
+          ${sectionHtml}
+        </section>`;
+      }
+    });
+
+    const unlinked = [...allowed.values()].filter(p => !productIsLinkedInCurrentDept(p.id));
+    if (unlinked.length) {
+      const collapseKey = 'dish:unsorted';
+      const collapsed = state.collapsed.has(collapseKey);
+      html += `<section class="menu-section-block unsorted-block">
+        <div class="menu-section-title"><span>Da sistemare</span><small>${unlinked.length}</small></div>
+        <div class="dish-products ${collapsed ? 'hidden' : ''}">${unlinked.map(stockCard).join('')}</div>
+      </section>`;
+    }
+    $('#inventoryGroups').innerHTML = html || '<div class="empty">Nessun prodotto trovato.</div>';
+  }
+
   $$('[data-collapse]').forEach(b => b.onclick = () => {
     const k = b.dataset.collapse;
     state.collapsed.has(k) ? state.collapsed.delete(k) : state.collapsed.add(k);
@@ -510,7 +593,7 @@ function stockCard(p) {
   const low = Number(current) <= Number(l.min_threshold);
   const pack = packageDescription(p, current);
   const dirty = state.inventoryDirty.has(p.id);
-  return `<article class="stock-card ${low ? 'low' : ''} ${dirty ? 'dirty' : ''}"><div class="stock-head"><div><div class="stock-name">${esc(p.name)}</div><div class="stock-meta">${esc(p.location?.name || 'Luogo non impostato')} · soglia ${qty(l.min_threshold)} ${esc(p.unit)}</div>${pack ? `<div class="package-info">${esc(pack)}</div>` : ''}</div><span class="status-pill ${low ? 'low' : ''}">${low ? 'SOTTO SOGLIA' : 'OK'}</span></div><div class="daily-count-row"><button data-count-step="${p.id}" data-delta="-1" aria-label="Diminuisci">−</button><label><span>Quantità rimasta</span><input data-count-input="${p.id}" type="number" min="0" step="1" inputmode="numeric" value="${current}"></label><button data-count-step="${p.id}" data-delta="1" aria-label="Aumenta">+</button></div><div class="previous-count">Ultimo valore salvato: <b>${qty(l.stock)} ${esc(p.unit)}</b>${dirty ? '<span>Modificato</span>' : ''}</div><div class="card-actions single"><button class="request-btn" data-request="${p.id}">Richiedi acquisto</button></div></article>`;
+  return `<article class="stock-card ${low ? 'low' : ''} ${dirty ? 'dirty' : ''}"><div class="stock-head"><div><div class="stock-name">${esc(p.name)}</div><div class="stock-meta">${esc(p.location?.name || 'Luogo non impostato')} · soglia ${qty(l.min_threshold)} ${esc(p.unit)}</div>${pack ? `<div class="package-info">${esc(pack)}</div>` : ''}</div><span class="status-pill ${low ? 'low' : ''}">${low ? 'SOTTO SOGLIA' : 'OK'}</span></div><div class="daily-count-row"><button data-count-step="${p.id}" data-delta="-1" aria-label="Diminuisci">−</button><label><span>Quantità rimasta</span><input data-count-input="${p.id}" type="number" min="0" step="0.5" inputmode="decimal" value="${current}"></label><button data-count-step="${p.id}" data-delta="1" aria-label="Aumenta">+</button></div><div class="previous-count">Ultimo valore salvato: <b>${qty(l.stock)} ${esc(p.unit)}</b>${dirty ? '<span>Modificato</span>' : ''}</div><div class="card-actions single"><button class="request-btn" data-request="${p.id}">Richiedi acquisto</button></div></article>`;
 }
 
 function openRequestModal(productId, suggested = 1) {
@@ -576,7 +659,7 @@ async function renderLastDaily() {
 async function saveDailySnapshot() {
   const btn = $('#saveDailyBtn');
   $$('[data-count-input]').forEach(input => {
-    const amount = wholeQuantity(input.value, 0);
+    const amount = inventoryQuantity(input.value, 0);
     state.inventoryDraft.set(input.dataset.countInput, amount);
   });
   const counts = deptProducts().map(p => ({product_id:p.id, quantity:draftQuantity(p.id)}));
@@ -745,6 +828,214 @@ function togglePackageContentFields() {
   $('#productPackageQuantity').required = enabled;
   $('#productPackageUnit').required = enabled;
   updatePackageQuantityLabel();
+}
+
+function openLayoutOrganizer() {
+  if (!state.department) return toast('Entra prima in un reparto');
+  renderLayoutOrganizer();
+  $('#layoutOrganizerModal').showModal();
+}
+
+function currentDeptSectionsAll() {
+  return state.layoutSections.filter(s => s.department_id === state.department?.id).sort((a,b)=>Number(a.sort_order||0)-Number(b.sort_order||0));
+}
+function currentDeptDishesAll() {
+  return state.layoutDishes.filter(d => d.department_id === state.department?.id).sort((a,b)=>Number(a.sort_order||0)-Number(b.sort_order||0));
+}
+
+function renderLayoutOrganizer() {
+  const sections = currentDeptSectionsAll();
+  const products = deptProducts().slice().sort((a,b)=>a.name.localeCompare(b.name));
+  $('#layoutOrganizerTitle').textContent = `Ordina ${state.department.name}`;
+
+  $('#layoutSectionsList').innerHTML = sections.map((s,si) => {
+    const dishes = currentDeptDishesAll().filter(d=>d.section_id===s.id);
+    return `<section class="layout-section-editor">
+      <div class="layout-row section-row">
+        <b>${esc(s.name)}</b>
+        <span class="layout-actions">
+          <button type="button" data-section-move="${s.id}" data-dir="-1" ${si===0?'disabled':''}>↑</button>
+          <button type="button" data-section-move="${s.id}" data-dir="1" ${si===sections.length-1?'disabled':''}>↓</button>
+          <button type="button" data-add-dish="${s.id}">+ Piatto</button>
+        </span>
+      </div>
+      <div class="layout-dishes">${dishes.map((d,di)=>{
+        const links=state.layoutLinks.filter(l=>l.dish_id===d.id).sort((a,b)=>Number(a.sort_order||0)-Number(b.sort_order||0));
+        return `<div class="layout-dish-editor">
+          <div class="layout-row dish-row">
+            <span><strong>${esc(d.name)}</strong><small>${links.length} prodotti</small></span>
+            <span class="layout-actions">
+              <button type="button" data-dish-move="${d.id}" data-dir="-1" ${di===0?'disabled':''}>↑</button>
+              <button type="button" data-dish-move="${d.id}" data-dir="1" ${di===dishes.length-1?'disabled':''}>↓</button>
+              <button type="button" data-delete-dish="${d.id}" class="danger-text">×</button>
+            </span>
+          </div>
+          <div class="layout-product-links">
+            ${links.map((l,li)=>{
+              const p=state.products.find(x=>x.id===l.product_id);
+              return p?`<div class="layout-product-row">
+                <span>${esc(p.name)}</span>
+                <span class="layout-actions">
+                  <button type="button" data-link-move="${l.id}" data-dir="-1" ${li===0?'disabled':''}>↑</button>
+                  <button type="button" data-link-move="${l.id}" data-dir="1" ${li===links.length-1?'disabled':''}>↓</button>
+                  <button type="button" data-remove-link="${l.id}" class="danger-text">×</button>
+                </span>
+              </div>`:'';
+            }).join('')}
+            <div class="layout-add-product">
+              <select data-product-select="${d.id}">
+                <option value="">Aggiungi prodotto…</option>
+                ${products.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join('')}
+              </select>
+              <button type="button" data-add-product-link="${d.id}">Aggiungi</button>
+            </div>
+          </div>
+        </div>`;
+      }).join('')}</div>
+    </section>`;
+  }).join('') || '<div class="empty">Nessuna sezione. Creane una qui sotto.</div>';
+
+  $$('[data-section-move]').forEach(b=>b.onclick=()=>moveLayoutItem('section',b.dataset.sectionMove,Number(b.dataset.dir)));
+  $$('[data-dish-move]').forEach(b=>b.onclick=()=>moveLayoutItem('dish',b.dataset.dishMove,Number(b.dataset.dir)));
+  $$('[data-link-move]').forEach(b=>b.onclick=()=>moveLayoutItem('link',b.dataset.linkMove,Number(b.dataset.dir)));
+  $$('[data-add-dish]').forEach(b=>b.onclick=()=>addLayoutDish(b.dataset.addDish));
+  $$('[data-delete-dish]').forEach(b=>b.onclick=()=>deleteLayoutDish(b.dataset.deleteDish));
+  $$('[data-remove-link]').forEach(b=>b.onclick=()=>removeLayoutLink(b.dataset.removeLink));
+  $$('[data-add-product-link]').forEach(b=>b.onclick=()=>addProductToDish(b.dataset.addProductLink));
+}
+
+async function addLayoutSection() {
+  const name = prompt('Nome della nuova sezione');
+  if (!name?.trim()) return;
+  const sections=currentDeptSectionsAll();
+  const sort=(sections.at(-1)?.sort_order || 0)+10;
+  const {error}=await db.from('inventory_layout_sections').insert({department_id:state.department.id,name:name.trim(),sort_order:sort,active:true});
+  if(error) return toast(error.message,4500);
+  await loadData(); renderLayoutOrganizer();
+}
+
+async function addLayoutDish(sectionId) {
+  const name = prompt('Nome del piatto / gruppo');
+  if (!name?.trim()) return;
+  const dishes=currentDeptDishesAll().filter(d=>d.section_id===sectionId);
+  const sort=(dishes.at(-1)?.sort_order || 0)+10;
+  const {error}=await db.from('inventory_layout_dishes').insert({department_id:state.department.id,section_id:sectionId,name:name.trim(),sort_order:sort,active:true});
+  if(error) return toast(error.message,4500);
+  await loadData(); renderLayoutOrganizer();
+}
+
+async function deleteLayoutDish(id) {
+  const dish=state.layoutDishes.find(d=>d.id===id);
+  if(!dish || !confirm(`Eliminare il gruppo "${dish.name}"? I prodotti non verranno eliminati dal magazzino.`)) return;
+  const {error}=await db.from('inventory_layout_dishes').delete().eq('id',id);
+  if(error) return toast(error.message,4500);
+  await loadData(); renderLayoutOrganizer();
+}
+
+async function addProductToDish(dishId) {
+  const select=$(`[data-product-select="${dishId}"]`);
+  const productId=select?.value;
+  if(!productId) return;
+  const links=state.layoutLinks.filter(l=>l.dish_id===dishId);
+  if(links.some(l=>l.product_id===productId)) return toast('Prodotto già presente in questo piatto');
+  const sort=(links.sort((a,b)=>Number(a.sort_order||0)-Number(b.sort_order||0)).at(-1)?.sort_order || 0)+10;
+  const {error}=await db.from('inventory_layout_dish_products').insert({dish_id:dishId,product_id:productId,sort_order:sort});
+  if(error) return toast(error.message,4500);
+  await loadData(); renderLayoutOrganizer();
+}
+
+async function removeLayoutLink(id) {
+  const {error}=await db.from('inventory_layout_dish_products').delete().eq('id',id);
+  if(error) return toast(error.message,4500);
+  await loadData(); renderLayoutOrganizer();
+}
+
+async function moveLayoutItem(type,id,dir) {
+  let items, table;
+  if(type==='section'){
+    items=currentDeptSectionsAll(); table='inventory_layout_sections';
+  } else if(type==='dish'){
+    const item=state.layoutDishes.find(x=>x.id===id); if(!item)return;
+    items=currentDeptDishesAll().filter(x=>x.section_id===item.section_id); table='inventory_layout_dishes';
+  } else {
+    const item=state.layoutLinks.find(x=>x.id===id); if(!item)return;
+    items=state.layoutLinks.filter(x=>x.dish_id===item.dish_id).sort((a,b)=>Number(a.sort_order||0)-Number(b.sort_order||0)); table='inventory_layout_dish_products';
+  }
+  const i=items.findIndex(x=>x.id===id), j=i+dir;
+  if(i<0 || j<0 || j>=items.length)return;
+  const a=items[i], b=items[j];
+  const as=Number(a.sort_order||0), bs=Number(b.sort_order||0);
+  const r1=await db.from(table).update({sort_order:bs}).eq('id',a.id); if(r1.error)return toast(r1.error.message,4500);
+  const r2=await db.from(table).update({sort_order:as}).eq('id',b.id); if(r2.error)return toast(r2.error.message,4500);
+  await loadData(); renderLayoutOrganizer();
+}
+
+function openDepartmentProductModal() {
+  if (!state.department) return toast('Entra prima in un reparto');
+  if (!['owner','staff','cucina','pizzeria','bancone'].includes(state.role)) return toast('Accesso non autorizzato');
+
+  $('#deptProductName').value = '';
+  $('#deptProductStock').value = '0';
+
+  const preferredUnit = activeItems(state.units).find(u => u.name === 'confezioni') || activeItems(state.units)[0];
+  const preferredCategory = activeItems(state.categories).find(c => c.name === 'Altro') || activeItems(state.categories)[0];
+  const preferredLocation = activeItems(state.locations).find(l => l.name === 'Altro') || activeItems(state.locations)[0];
+  const contentUnit = activeItems(state.units).find(u => u.name === 'pezzi') || activeItems(state.units)[0];
+
+  $('#deptProductUnit').value = preferredUnit?.id || '';
+  $('#deptProductCategory').value = preferredCategory?.id || '';
+  $('#deptProductLocation').value = preferredLocation?.id || '';
+  $('#deptProductPackageQuantity').value = '';
+  $('#deptProductPackageUnit').value = contentUnit?.id || '';
+  $('#deptProductAutoText').textContent = `Verrà aggiunto automaticamente a ${state.department.name}.`;
+  $('#deptProductSubmitDept').textContent = state.department.name;
+  $('#deptProductModal').showModal();
+  setTimeout(() => $('#deptProductName').focus(), 50);
+}
+
+async function submitDepartmentProduct(e) {
+  e.preventDefault();
+  if (!state.department) return toast('Reparto non selezionato');
+
+  const name = $('#deptProductName').value.trim();
+  const stock = inventoryQuantity($('#deptProductStock').value, 0);
+  const unitId = $('#deptProductUnit').value || null;
+  const categoryId = $('#deptProductCategory').value || null;
+  const locationId = $('#deptProductLocation').value || null;
+  const rawPackage = $('#deptProductPackageQuantity').value.trim();
+  const packageQuantity = rawPackage ? Number(rawPackage.replace(',', '.')) : null;
+  const packageUnitId = rawPackage ? ($('#deptProductPackageUnit').value || null) : null;
+
+  if (!name) return toast('Scrivi il nome del prodotto');
+  if (!unitId || !categoryId || !locationId) return toast('Completa unità, categoria e luogo di acquisto');
+  if (rawPackage && (!(packageQuantity > 0) || !packageUnitId)) return toast('Contenuto confezione non valido');
+
+  const submitBtn = $('#deptProductForm button[type="submit"]');
+  setLoading(submitBtn, true);
+  setSyncStatus('syncing');
+
+  const { error } = await db.rpc('inventory_add_product_to_department', {
+    p_department_id: state.department.id,
+    p_name: name,
+    p_unit_id: unitId,
+    p_category_id: categoryId,
+    p_purchase_location_id: locationId,
+    p_stock: stock,
+    p_package_content_quantity: packageQuantity,
+    p_package_content_unit_id: packageUnitId
+  });
+
+  setLoading(submitBtn, false);
+  if (error) {
+    setSyncStatus(navigator.onLine ? 'online' : 'offline');
+    return toast(error.message, 5000);
+  }
+
+  $('#deptProductModal').close();
+  await loadData();
+  syncInventoryDraft(true);
+  setSyncStatus(navigator.onLine ? 'online' : 'offline');
+  toast(`${name} aggiunto a ${state.department.name}`);
 }
 
 function openProductModal(id = null) {
