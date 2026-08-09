@@ -29,6 +29,7 @@ const todayISO = () => new Date().toISOString().slice(0, 10);
 const tomorrowISO = () => { const d = new Date(); d.setDate(d.getDate() + 1); return d.toISOString().slice(0, 10); };
 const fmtDate = v => v ? new Date(v + (String(v).length === 10 ? 'T12:00:00' : '')).toLocaleDateString('it-IT', {weekday:'short', day:'2-digit', month:'2-digit'}) : '—';
 const fmtDateTime = v => v ? new Date(v).toLocaleString('it-IT', {day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit'}) : '—';
+const fmtLastModified = v => v ? new Date(v).toLocaleString('it-IT', {day:'2-digit', month:'2-digit', year:'numeric', hour:'2-digit', minute:'2-digit'}) : '—';
 const qty = v => Number(v || 0).toLocaleString('it-IT', {maximumFractionDigits:3});
 const slugify = value => String(value || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 50) || `reparto-${Date.now()}`;
 
@@ -542,8 +543,9 @@ function updateLocalSavedStock(productId, quantity) {
   const p = state.products.find(x => x.id === productId);
   const link = p ? productLink(p, state.department?.id) : null;
   if (link) {
+    const changed = inventoryQuantity(link.stock, 0) !== inventoryQuantity(quantity, 0);
     link.stock = quantity;
-    link.updated_at = new Date().toISOString();
+    if (changed) link.updated_at = new Date().toISOString();
   }
   state.inventoryDraft.set(productId, quantity);
   state.inventoryDirty.delete(productId);
@@ -660,7 +662,7 @@ function stockCard(p) {
   const low = Number(current) <= Number(l.min_threshold);
   const pack = packageDescription(p, current);
   const dirty = state.inventoryDirty.has(p.id);
-  return `<article class="stock-card ${low ? 'low' : ''} ${dirty ? 'dirty' : ''}"><div class="stock-head"><div><div class="stock-name">${esc(p.name)}</div><div class="stock-meta">${esc(p.location?.name || 'Luogo non impostato')} · soglia ${qty(l.min_threshold)} ${esc(p.unit)}</div>${pack ? `<div class="package-info">${esc(pack)}</div>` : ''}</div><span class="status-pill ${low ? 'low' : ''}">${low ? 'SOTTO SOGLIA' : 'OK'}</span></div><div class="daily-count-row"><button data-count-step="${p.id}" data-delta="-1" aria-label="Diminuisci">−</button><label><span>Quantità rimasta</span><input data-count-input="${p.id}" type="number" min="0" step="0.5" inputmode="decimal" value="${current}"></label><button data-count-step="${p.id}" data-delta="1" aria-label="Aumenta">+</button></div><div class="previous-count">Ultimo valore salvato: <b>${qty(l.stock)} ${esc(p.unit)}</b>${dirty ? '<span>Modificato</span>' : ''}</div><div class="card-actions single"><button class="request-btn" data-request="${p.id}">Richiedi acquisto</button></div></article>`;
+  return `<article class="stock-card ${low ? 'low' : ''} ${dirty ? 'dirty' : ''}"><div class="stock-head"><div><div class="stock-name">${esc(p.name)}</div><div class="stock-meta">${esc(p.location?.name || 'Luogo non impostato')} · soglia ${qty(l.min_threshold)} ${esc(p.unit)}</div>${pack ? `<div class="package-info">${esc(pack)}</div>` : ''}</div><span class="status-pill ${low ? 'low' : ''}">${low ? 'SOTTO SOGLIA' : 'OK'}</span></div><div class="daily-count-row"><button data-count-step="${p.id}" data-delta="-1" aria-label="Diminuisci">−</button><label><span>Quantità rimasta</span><input data-count-input="${p.id}" type="number" min="0" step="0.5" inputmode="decimal" value="${current}"></label><button data-count-step="${p.id}" data-delta="1" aria-label="Aumenta">+</button></div><div class="previous-count">Ultimo valore salvato: <b>${qty(l.stock)} ${esc(p.unit)}</b> · Ultima modifica: <b>${fmtLastModified(l.updated_at)}</b>${dirty ? '<span>Modificato</span>' : ''}</div><div class="card-actions single"><button class="request-btn" data-request="${p.id}">Richiedi acquisto</button></div></article>`;
 }
 
 function openRequestModal(productId, suggested = 1) {
