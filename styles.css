@@ -133,3 +133,55 @@ main{padding:clamp(12px,2vw,24px);max-width:1600px;margin:auto}.view{display:non
 /* V7.5 - autosalvataggio inventario */
 .stock-card.dirty{outline:2px solid rgba(255,255,255,.18)}
 .stock-card.dirty .previous-count span::before{content:"Salvataggio… ";font-weight:700}
+
+/* V7.7 - interfaccia reparto semplificata */
+.dept-tabs{position:sticky;top:0;z-index:6;background:var(--bg,#0d1726)}
+.compact-inventory-head{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:8px 2px;font-size:.86rem;opacity:.8}
+.compact-actions{margin:8px 0 4px}
+.compact-help{font-size:.76rem;margin:4px 0 10px;opacity:.62}
+.compact-inventory{display:grid;gap:5px}
+.compact-inventory .menu-section-block{margin:10px 0 16px}
+.compact-inventory .menu-section-title{font-size:1.05rem;padding:7px 2px;margin-bottom:5px}
+.compact-inventory .dish-block{margin:5px 0 9px}
+.compact-inventory .dish-title{padding:7px 9px;border-radius:9px;font-size:.88rem}
+.compact-inventory .dish-products{gap:4px;margin-top:4px}
+.inventory-row{display:grid;grid-template-columns:minmax(130px,1fr) auto;grid-template-areas:"main controls" "meta meta";gap:3px 8px;align-items:center;padding:6px 7px;border:1px solid rgba(255,255,255,.08);border-radius:9px;background:rgba(255,255,255,.025)}
+.inventory-row.low{border-color:rgba(255,150,110,.25)}
+.inventory-row-main{grid-area:main;min-width:0;display:flex;align-items:baseline;gap:6px}
+.inventory-product-name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:.91rem}
+.inventory-unit{font-size:.68rem;opacity:.48;white-space:nowrap}
+.inventory-row-controls{grid-area:controls;display:flex;align-items:center;gap:3px}
+.inventory-row-controls input{width:58px!important;min-width:58px;text-align:center;padding:6px 4px!important;font-size:.9rem}
+.qty-mini,.edit-mini{padding:5px 7px!important;min-width:29px!important;border-radius:7px!important}
+.edit-mini{font-size:.7rem}
+.inventory-row-meta{grid-area:meta;font-size:.66rem;opacity:.58;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.compact-low{margin-left:7px;font-weight:800}
+.compact-saving{margin-left:7px;font-weight:800}
+.request-builder-list{display:grid;gap:5px}
+.request-select-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center;padding:8px 9px;border:1px solid rgba(255,255,255,.10);border-radius:10px}
+.request-select-row.selected{border-color:rgba(255,255,255,.30);background:rgba(255,255,255,.045)}
+.request-select-main{display:flex!important;align-items:center!important;gap:9px!important;margin:0!important}
+.request-select-main input{width:21px!important;height:21px!important;flex:0 0 auto}
+.request-select-main span{display:flex;flex-direction:column;min-width:0}
+.request-select-main b{font-size:.92rem}
+.request-select-main small{font-size:.68rem;opacity:.55}
+.request-select-qty{display:flex;align-items:center;gap:5px}
+.request-select-qty input{width:64px!important;padding:7px 5px!important;text-align:center}
+.request-select-qty span{font-size:.7rem;opacity:.55}
+.request-select-qty.disabled{visibility:hidden}
+.request-builder-footer{position:sticky;bottom:0;margin-top:12px;padding:10px;background:rgba(13,23,38,.97);border-top:1px solid rgba(255,255,255,.10);display:grid;grid-template-columns:1fr 1fr auto;gap:8px;align-items:end}
+.request-builder-footer label{margin:0!important;font-size:.75rem}
+.dish-association-box{margin:10px 0;padding:10px;border:1px solid rgba(255,255,255,.12);border-radius:12px}
+.dish-association-title{font-weight:850;margin-bottom:8px}.dish-association-title small{font-weight:400;opacity:.55}
+.dish-choice-list{display:grid;gap:10px;max-height:260px;overflow:auto}
+.dish-choice-section{display:grid;gap:4px}
+.dish-choice-section>b{font-size:.78rem;opacity:.65;text-transform:uppercase}
+.dish-choice{display:flex!important;align-items:center!important;gap:8px!important;margin:0!important;padding:5px 2px}
+.dish-choice input{width:19px!important;height:19px!important}
+@media(max-width:650px){
+  .request-builder-footer{grid-template-columns:1fr;position:static}
+  .inventory-row{grid-template-columns:minmax(0,1fr) auto}
+  .inventory-row-meta{font-size:.61rem}
+  .edit-mini{font-size:0}
+  .edit-mini::after{content:"✎";font-size:.9rem}
+}

@@ -70,6 +70,8 @@ const state = {
   selectedRequestProduct:null,
   selectedPurchaseRequest:null,
   editingProduct:null,
+  editingDepartmentProduct:null,
+  batchRequestSelection:new Map(),
   editingCatalog:null,
   collapsed:new Set(),
   loading:false
@@ -110,7 +112,7 @@ function showView(id) {
 function activatePanel(prefix, key) {
   $$(`[data-${prefix}-tab]`).forEach(b => b.classList.toggle('active', b.dataset[`${prefix}Tab`] === key));
   const map = prefix === 'dept'
-    ? {inventory:'deptInventoryPanel', requests:'deptRequestsPanel'}
+    ? {inventory:'deptInventoryPanel', request:'deptRequestPanel', requests:'deptRequestsPanel'}
     : {dashboard:'ownerDashboardPanel', shopping:'ownerShoppingPanel', products:'ownerProductsPanel', settings:'ownerSettingsPanel', history:'ownerHistoryPanel'};
   Object.values(map).forEach(id => $('#' + id)?.classList.toggle('active', id === map[key]));
 }
@@ -118,8 +120,13 @@ function activatePanel(prefix, key) {
 function activeItems(items) { return items.filter(item => item.active !== false); }
 function getDept(slug) { return state.departments.find(d => d.slug === slug); }
 function productLink(product, deptId) { return (product.departments || []).find(x => x.department_id === deptId); }
-function remaining(r) { return Math.max(0, Number(r.requested_qty) - Number(r.purchased_qty || 0)); }
-function isOpen(r) { return ['open', 'partial'].includes(r.status) && remaining(r) > 0; }
+function remaining(r) {
+  if (r.requested_qty === null || r.requested_qty === undefined) return null;
+  return Math.max(0, Number(r.requested_qty) - Number(r.purchased_qty || 0));
+}
+function isOpen(r) {
+  return ['open', 'partial'].includes(r.status) && (r.requested_qty == null || remaining(r) > 0);
+}
 function nextSortOrder(items) { return (items.reduce((m, i) => Math.max(m, Number(i.sort_order || 0)), 0) || 0) + 1; }
 
 function wholeQuantity(value, minimum = 1) {
@@ -350,7 +357,7 @@ function bindStaticEvents() {
     activatePanel('owner', b.dataset.ownerTab);
     renderCurrent();
   });
-  ['deptSearch', 'deptCategoryFilter', 'deptStatusFilter', 'ownerProductSearch', 'ownerDeptFilter', 'shoppingLocationFilter', 'shoppingPriorityFilter', 'historyTypeFilter']
+  ['deptSearch', 'deptCategoryFilter', 'deptStatusFilter', 'requestSearch', 'ownerProductSearch', 'ownerDeptFilter', 'shoppingLocationFilter', 'shoppingPriorityFilter', 'historyTypeFilter']
     .forEach(id => $('#' + id)?.addEventListener('input', renderCurrent));
   $('#ownerRoleCard').onclick = () => chooseArea('owner');
   $('#saveDailyBtn').onclick = saveDailySnapshot;
@@ -358,10 +365,10 @@ function bindStaticEvents() {
   $('#organizeInventoryBtn').onclick = openLayoutOrganizer;
   $('#addLayoutSectionBtn').onclick = addLayoutSection;
   $('#deptProductForm').addEventListener('submit', submitDepartmentProduct);
+  $('#sendBatchRequestBtn').onclick = submitBatchRequests;
   $('#newProductBtn').onclick = () => openProductModal();
   $('#productHasPackageContent').onchange = togglePackageContentFields;
   $('#productUnit').onchange = updatePackageQuantityLabel;
-  $('#requestForm').addEventListener('submit', submitRequest);
   $('#purchaseForm').addEventListener('submit', submitPurchase);
   $('#productForm').addEventListener('submit', submitProduct);
   $('#catalogForm').addEventListener('submit', submitCatalogItem);
@@ -464,6 +471,7 @@ function renderDepartment() {
   }).length;
   $('#deptOpenRequests').textContent = openReq.length;
   renderInventory(products);
+  renderRequestBuilder();
   renderDeptRequests();
   renderLastDaily();
 }
@@ -653,46 +661,118 @@ function renderInventory(products) {
       scheduleInventoryAutoSave(input.dataset.countInput, 120);
     };
   });
-  $$('[data-request]').forEach(b => b.onclick = () => openRequestModal(b.dataset.request));
+  $$('[data-edit-dept-product]').forEach(b => b.onclick = () => openDepartmentProductModal(b.dataset.editDeptProduct));
 }
 
 function stockCard(p) {
   const l = productLink(p, state.department.id);
   const current = draftQuantity(p.id);
   const low = Number(current) <= Number(l.min_threshold);
-  const pack = packageDescription(p, current);
   const dirty = state.inventoryDirty.has(p.id);
-  return `<article class="stock-card ${low ? 'low' : ''} ${dirty ? 'dirty' : ''}"><div class="stock-head"><div><div class="stock-name">${esc(p.name)}</div><div class="stock-meta">${esc(p.location?.name || 'Luogo non impostato')} · soglia ${qty(l.min_threshold)} ${esc(p.unit)}</div>${pack ? `<div class="package-info">${esc(pack)}</div>` : ''}</div><span class="status-pill ${low ? 'low' : ''}">${low ? 'SOTTO SOGLIA' : 'OK'}</span></div><div class="daily-count-row"><button data-count-step="${p.id}" data-delta="-1" aria-label="Diminuisci">−</button><label><span>Quantità rimasta</span><input data-count-input="${p.id}" type="number" min="0" step="0.5" inputmode="decimal" value="${current}"></label><button data-count-step="${p.id}" data-delta="1" aria-label="Aumenta">+</button></div><div class="previous-count">Ultimo valore salvato: <b>${qty(l.stock)} ${esc(p.unit)}</b> · Ultima modifica: <b>${fmtLastModified(l.updated_at)}</b>${dirty ? '<span>Modificato</span>' : ''}</div><div class="card-actions single"><button class="request-btn" data-request="${p.id}">Richiedi acquisto</button></div></article>`;
+  return `<div class="inventory-row ${low ? 'low' : ''} ${dirty ? 'dirty' : ''}">
+    <div class="inventory-row-main">
+      <b class="inventory-product-name">${esc(p.name)}</b>
+      <span class="inventory-unit">${esc(p.unit)}</span>
+    </div>
+    <div class="inventory-row-controls">
+      <button class="qty-mini" data-count-step="${p.id}" data-delta="-1" aria-label="Diminuisci">−</button>
+      <input data-count-input="${p.id}" type="number" min="0" step="0.5" inputmode="decimal" value="${current}" aria-label="Quantità ${esc(p.name)}">
+      <button class="qty-mini" data-count-step="${p.id}" data-delta="1" aria-label="Aumenta">+</button>
+      <button class="edit-mini" data-edit-dept-product="${p.id}" type="button">Modifica</button>
+    </div>
+    <div class="inventory-row-meta">
+      Ultimo: <b>${qty(l.stock)} ${esc(p.unit)}</b> · ${fmtLastModified(l.updated_at)}
+      ${low ? '<span class="compact-low">Sotto soglia</span>' : ''}
+      ${dirty ? '<span class="compact-saving">Salvataggio…</span>' : ''}
+    </div>
+  </div>`;
 }
 
-function openRequestModal(productId, suggested = 1) {
-  const p = state.products.find(x => x.id === productId);
-  state.selectedRequestProduct = p;
-  $('#requestProductName').textContent = `${p.name} · ${state.department.name}${packageDescription(p) ? ' · ' + packageDescription(p) : ''}`;
-  $('#requestQty').value = wholeQuantity(suggested);
-  $('#requestDueDate').value = tomorrowISO();
-  $('#requestPriority').value = 'normal';
-  $('#requestNote').value = '';
-  $('#requestModal').showModal();
+
+function renderRequestBuilder() {
+  if (!state.department) return;
+  const search = ($('#requestSearch')?.value || '').trim().toLowerCase();
+  const products = deptProducts()
+    .filter(p => !search || p.name.toLowerCase().includes(search))
+    .sort((a,b) => a.name.localeCompare(b.name));
+
+  $('#requestProductList').innerHTML = products.map(p => {
+    const selected = state.batchRequestSelection.has(p.id);
+    const savedQty = state.batchRequestSelection.get(p.id)?.qty ?? '';
+    const l = productLink(p,state.department.id);
+    return `<div class="request-select-row ${selected ? 'selected' : ''}">
+      <label class="request-select-main">
+        <input type="checkbox" data-request-select="${p.id}" ${selected ? 'checked' : ''}>
+        <span><b>${esc(p.name)}</b><small>Disponibili: ${qty(l?.stock)} ${esc(p.unit)}</small></span>
+      </label>
+      <div class="request-select-qty ${selected ? '' : 'disabled'}">
+        <input type="number" min="0.5" step="0.5" inputmode="decimal" data-request-batch-qty="${p.id}" value="${esc(savedQty)}" placeholder="Qtà">
+        <span>${esc(p.unit)}</span>
+      </div>
+    </div>`;
+  }).join('') || '<div class="empty">Nessun prodotto trovato.</div>';
+
+  $$('[data-request-select]').forEach(ch => ch.onchange = () => {
+    const id=ch.dataset.requestSelect;
+    if(ch.checked) state.batchRequestSelection.set(id,{qty:''});
+    else state.batchRequestSelection.delete(id);
+    renderRequestBuilder();
+  });
+  $$('[data-request-batch-qty]').forEach(input => input.oninput = () => {
+    const id=input.dataset.requestBatchQty;
+    if(!state.batchRequestSelection.has(id)) return;
+    state.batchRequestSelection.set(id,{qty:input.value});
+  });
+
+  const selectedCount=state.batchRequestSelection.size;
+  $('#sendBatchRequestBtn').textContent = selectedCount
+    ? `Invia ${selectedCount} richiest${selectedCount===1?'a':'e'}`
+    : 'Invia richieste selezionate';
 }
 
-async function submitRequest(e) {
-  e.preventDefault();
-  const p = state.selectedRequestProduct;
-  const payload = {
-    product_id:p.id,
-    department_id:state.department.id,
-    requested_qty:wholeQuantity($('#requestQty').value),
-    due_date:$('#requestDueDate').value,
-    priority:$('#requestPriority').value,
-    notes:$('#requestNote').value.trim() || null
-  };
-  const { error } = await db.from('inventory_requests').insert(payload);
-  if (error) return toast(error.message, 4500);
-  $('#requestModal').close();
+async function submitBatchRequests() {
+  if (!state.department) return;
+  if (!state.batchRequestSelection.size) return toast('Seleziona almeno un prodotto');
+
+  const dueDate = $('#batchRequestDueDate').value || null;
+  const commonNote = $('#batchRequestNote').value.trim() || null;
+  const rows=[];
+
+  for (const [productId, info] of state.batchRequestSelection.entries()) {
+    const raw=String(info?.qty ?? '').trim();
+    const amount=raw ? inventoryQuantity(raw,0) : null;
+    if (raw && !(amount>0)) return toast('Controlla le quantità inserite');
+    rows.push({
+      product_id:productId,
+      department_id:state.department.id,
+      requested_qty:amount,
+      due_date:dueDate,
+      priority:'normal',
+      status:'open',
+      notes:commonNote
+    });
+  }
+
+  const btn=$('#sendBatchRequestBtn');
+  setLoading(btn,true);
+  setSyncStatus('syncing');
+  const {error}=await db.from('inventory_requests').insert(rows);
+  setLoading(btn,false);
+  if(error){
+    setSyncStatus(navigator.onLine?'online':'offline');
+    return toast(error.message,5000);
+  }
+
+  state.batchRequestSelection.clear();
+  $('#batchRequestDueDate').value='';
+  $('#batchRequestNote').value='';
   await loadData();
-  toast('Richiesta inviata');
+  setSyncStatus(navigator.onLine?'online':'offline');
+  activatePanel('dept','requests');
+  renderCurrent();
+  toast(rows.length===1?'Richiesta inviata':`${rows.length} richieste inviate`);
 }
+
 
 function renderDeptRequests() {
   const rows = state.requests.filter(r => r.department_id === state.department.id);
@@ -701,10 +781,24 @@ function renderDeptRequests() {
 }
 
 function requestCard(r) {
-  const requestedEquivalent = packageEquivalent(r.product, r.requested_qty);
+  const hasQty = r.requested_qty !== null && r.requested_qty !== undefined;
+  const requestedEquivalent = hasQty ? packageEquivalent(r.product, r.requested_qty) : '';
   const purchasedEquivalent = packageEquivalent(r.product, r.purchased_qty);
   const canDelete = Number(r.purchased_qty || 0) === 0 && r.status !== 'completed';
-  return `<article class="request-card ${r.status === 'cancelled' ? 'cancelled' : ''}"><div class="request-top"><div><div class="request-title">${esc(r.product?.name)}</div><small class="muted">Creata ${fmtDateTime(r.created_at)}</small></div><span class="priority ${r.priority}">${priorityLabels[r.priority]}</span></div><div class="request-details"><span>Richiesti<b>${qty(r.requested_qty)} ${esc(r.product?.unit)}</b>${requestedEquivalent ? `<small>${esc(requestedEquivalent)}</small>` : ''}</span><span>Acquistati<b>${qty(r.purchased_qty)} ${esc(r.product?.unit)}</b>${purchasedEquivalent ? `<small>${esc(purchasedEquivalent)}</small>` : ''}</span><span>Servono entro<b>${fmtDate(r.due_date)}</b></span><span>Stato<b class="status-${r.status}">${statusLabels[r.status]}</b></span></div>${r.notes ? `<p class="muted">${esc(r.notes)}</p>` : ''}${canDelete ? `<div class="request-actions"><button class="delete-request-btn" data-delete-request="${r.id}">Elimina definitivamente</button></div>` : ''}</article>`;
+  return `<article class="request-card ${r.status === 'cancelled' ? 'cancelled' : ''}">
+    <div class="request-top">
+      <div><div class="request-title">${esc(r.product?.name)}</div><small class="muted">Creata ${fmtDateTime(r.created_at)}</small></div>
+      <span class="priority ${r.priority}">${priorityLabels[r.priority]}</span>
+    </div>
+    <div class="request-details">
+      <span>Richiesti<b>${hasQty ? `${qty(r.requested_qty)} ${esc(r.product?.unit)}` : 'Quantità non specificata'}</b>${requestedEquivalent ? `<small>${esc(requestedEquivalent)}</small>` : ''}</span>
+      <span>Acquistati<b>${qty(r.purchased_qty)} ${esc(r.product?.unit)}</b>${purchasedEquivalent ? `<small>${esc(purchasedEquivalent)}</small>` : ''}</span>
+      <span>Servono entro<b>${r.due_date ? fmtDate(r.due_date) : 'Non specificato'}</b></span>
+      <span>Stato<b class="status-${r.status}">${statusLabels[r.status]}</b></span>
+    </div>
+    ${r.notes ? `<p class="muted">${esc(r.notes)}</p>` : ''}
+    ${canDelete ? `<div class="request-actions"><button class="delete-request-btn" data-delete-request="${r.id}">Elimina definitivamente</button></div>` : ''}
+  </article>`;
 }
 
 async function deleteRequest(id) {
@@ -770,13 +864,13 @@ function renderOwnerDashboard() {
     return {d, low:l, req};
   });
   const open = state.requests.filter(isOpen);
-  const urgent = open.filter(r => r.priority === 'urgent' || r.due_date <= todayISO());
+  const urgent = open.filter(r => r.priority === 'urgent' || (r.due_date && r.due_date <= todayISO()));
   const doneToday = state.requests.filter(r => r.status === 'completed' && String(r.updated_at).slice(0, 10) === todayISO()).length;
   $('#ownerLowCount').textContent = low;
   $('#ownerUrgentCount').textContent = urgent.length;
   $('#ownerOpenCount').textContent = open.length;
   $('#ownerDoneToday').textContent = doneToday;
-  $('#urgentRequests').innerHTML = [...open].sort((a, b) => (a.due_date || '9999').localeCompare(b.due_date || '9999')).slice(0, 8).map(r => `<div class="dept-summary-row"><span><b>${esc(r.product?.name)}</b><small class="muted"> ${esc(r.department?.name)}</small></span><span class="priority ${r.priority}">${priorityLabels[r.priority]}</span><b>${fmtDate(r.due_date)}</b></div>`).join('') || '<div class="empty">Nessuna richiesta aperta.</div>';
+  $('#urgentRequests').innerHTML = [...open].sort((a, b) => (a.due_date || '9999-12-31').localeCompare(b.due_date || '9999-12-31')).slice(0, 8).map(r => `<div class="dept-summary-row"><span><b>${esc(r.product?.name)}</b><small class="muted"> ${esc(r.department?.name)}</small></span><span class="priority ${r.priority}">${priorityLabels[r.priority]}</span><b>${fmtDate(r.due_date)}</b></div>`).join('') || '<div class="empty">Nessuna richiesta aperta.</div>';
   $('#departmentSummary').innerHTML = deptRows.map(x => `<div class="dept-summary-row"><b>${esc(x.d.name)}</b><span>${x.low} sotto soglia</span><span>${x.req} richieste</span></div>`).join('');
 }
 
@@ -799,17 +893,47 @@ function renderShopping() {
 }
 
 function shoppingProduct(g) {
-  const total = g.rows.reduce((s, r) => s + remaining(r), 0);
-  const totalEquivalent = packageEquivalent(g.product, total);
-  return `<article class="shopping-item"><div class="shopping-product-head"><div><b>${esc(g.product.name)}</b><div class="muted">${g.rows.length > 1 ? 'Richieste accorpate, dettagli separati' : 'Una richiesta'}${packageDescription(g.product) ? ' · ' + esc(packageDescription(g.product)) : ''}</div></div><div class="shopping-total">${qty(total)} ${esc(g.product.unit)}${totalEquivalent ? `<small>${esc(totalEquivalent)}</small>` : ''}</div></div><div class="detail-lines">${g.rows.map(r => { const eq = packageEquivalent(r.product, remaining(r)); return `<div class="shopping-line"><span><b>${esc(r.department?.name)}</b> · ${qty(remaining(r))} ${esc(r.product?.unit)}${eq ? `<small>${esc(eq)}</small>` : ''}</span><span>${fmtDate(r.due_date)}</span><span class="priority ${r.priority}">${priorityLabels[r.priority]}</span><div class="shopping-buttons"><button class="buy-btn" data-purchase="${r.id}">Acquistato</button>${Number(r.purchased_qty || 0) === 0 ? `<button class="delete-request-btn compact" data-owner-delete-request="${r.id}">Elimina</button>` : ``}</div></div>`; }).join('')}</div></article>`;
+  const specifiedRows = g.rows.filter(r => r.requested_qty != null);
+  const unspecifiedRows = g.rows.filter(r => r.requested_qty == null);
+  const total = specifiedRows.reduce((s, r) => s + Number(remaining(r) || 0), 0);
+  const totalEquivalent = total > 0 ? packageEquivalent(g.product, total) : '';
+  const summary = unspecifiedRows.length
+    ? `${specifiedRows.length ? qty(total)+' '+g.product.unit+' + ' : ''}${unspecifiedRows.length} senza quantità`
+    : `${qty(total)} ${g.product.unit}`;
+
+  return `<article class="shopping-item">
+    <div class="shopping-product-head">
+      <div><b>${esc(g.product.name)}</b><div class="muted">${g.rows.length > 1 ? 'Richieste accorpate, dettagli separati' : 'Una richiesta'}</div></div>
+      <div class="shopping-total">${esc(summary)}${totalEquivalent ? `<small>${esc(totalEquivalent)}</small>` : ''}</div>
+    </div>
+    <div class="detail-lines">${g.rows.map(r => {
+      const rem=remaining(r);
+      const eq=rem==null?'':packageEquivalent(r.product,rem);
+      return `<div class="shopping-line">
+        <span><b>${esc(r.department?.name)}</b> · ${rem==null?'quantità da definire':`${qty(rem)} ${esc(r.product?.unit)}`}${eq?`<small>${esc(eq)}</small>`:''}</span>
+        <span>${r.due_date?fmtDate(r.due_date):'Nessuna data'}</span>
+        <span class="priority ${r.priority}">${priorityLabels[r.priority]}</span>
+        <div class="shopping-buttons"><button class="buy-btn" data-purchase="${r.id}">Acquistato</button>${Number(r.purchased_qty || 0)===0?`<button class="delete-request-btn compact" data-owner-delete-request="${r.id}">Elimina</button>`:''}</div>
+      </div>`;
+    }).join('')}</div>
+  </article>`;
 }
+
 
 function openPurchaseModal(id) {
   const r = state.requests.find(x => x.id === id);
   state.selectedPurchaseRequest = r;
-  $('#purchaseRequestText').textContent = `${r.product.name} · ${r.department.name} · mancano ${qty(remaining(r))} ${r.product.unit}${packageEquivalent(r.product, remaining(r)) ? ' · equivalenti a ' + packageEquivalent(r.product, remaining(r)) : ''}`;
-  $('#purchaseQty').max = remaining(r);
-  $('#purchaseQty').value = remaining(r);
+  const rem = remaining(r);
+  $('#purchaseRequestText').textContent = rem == null
+    ? `${r.product.name} · ${r.department.name} · quantità richiesta non specificata`
+    : `${r.product.name} · ${r.department.name} · mancano ${qty(rem)} ${r.product.unit}${packageEquivalent(r.product, rem) ? ' · equivalenti a ' + packageEquivalent(r.product, rem) : ''}`;
+  if (rem == null) {
+    $('#purchaseQty').removeAttribute('max');
+    $('#purchaseQty').value = 1;
+  } else {
+    $('#purchaseQty').max = rem;
+    $('#purchaseQty').value = rem;
+  }
   $('#purchaseNote').value = '';
   $('#purchaseModal').showModal();
 }
@@ -818,13 +942,14 @@ async function submitPurchase(e) {
   e.preventDefault();
   const r = state.selectedPurchaseRequest;
   const before = remaining(r);
-  const amount = Math.min(wholeQuantity($('#purchaseQty').value), before);
+  const entered = inventoryQuantity($('#purchaseQty').value, 0);
+  const amount = before == null ? entered : Math.min(entered, before);
   if (!amount || amount <= 0) return;
   const { error } = await db.rpc('inventory_register_purchase', {p_request_id:r.id, p_quantity:amount, p_note:$('#purchaseNote').value.trim()});
   if (error) return toast(error.message, 4500);
   $('#purchaseModal').close();
   await loadData();
-  toast(amount >= before ? 'Richiesta completata' : 'Acquisto parziale registrato');
+  toast(before == null || amount >= before ? 'Richiesta completata' : 'Acquisto parziale registrato');
 }
 
 function renderOwnerProducts() {
@@ -1041,27 +1166,87 @@ async function moveLayoutItem(type,id,dir) {
   await loadData(); renderLayoutOrganizer();
 }
 
-function openDepartmentProductModal() {
+function renderDeptProductDishChoices(productId = null) {
+  const sections=sectionForDept();
+  const linkedDishIds=new Set();
+  if(productId){
+    state.layoutLinks.filter(l=>l.product_id===productId).forEach(l=>{
+      const d=state.layoutDishes.find(x=>x.id===l.dish_id);
+      if(d?.department_id===state.department.id) linkedDishIds.add(l.dish_id);
+    });
+  }
+  $('#deptProductDishChoices').innerHTML = sections.map(s=>{
+    const dishes=dishesForSection(s.id);
+    if(!dishes.length) return '';
+    return `<div class="dish-choice-section"><b>${esc(s.name)}</b>${dishes.map(d=>`
+      <label class="dish-choice"><input type="checkbox" data-dept-product-dish="${d.id}" ${linkedDishIds.has(d.id)?'checked':''}><span>${esc(d.name)}</span></label>
+    `).join('')}</div>`;
+  }).join('') || '<div class="muted">Nessun piatto configurato. Puoi aggiungerli da “Ordina”.</div>';
+}
+
+function openDepartmentProductModal(productId = null) {
   if (!state.department) return toast('Entra prima in un reparto');
   if (!['owner','staff','cucina','pizzeria','bancone'].includes(state.role)) return toast('Accesso non autorizzato');
 
-  $('#deptProductName').value = '';
-  $('#deptProductStock').value = '0';
+  const p=productId ? state.products.find(x=>x.id===productId) : null;
+  const link=p ? productLink(p,state.department.id) : null;
+  state.editingDepartmentProduct=p || null;
 
-  const preferredUnit = activeItems(state.units).find(u => u.name === 'confezioni') || activeItems(state.units)[0];
-  const preferredCategory = activeItems(state.categories).find(c => c.name === 'Altro') || activeItems(state.categories)[0];
-  const preferredLocation = activeItems(state.locations).find(l => l.name === 'Altro') || activeItems(state.locations)[0];
-  const contentUnit = activeItems(state.units).find(u => u.name === 'pezzi') || activeItems(state.units)[0];
+  $('#deptProductModalTitle').textContent=p ? `Modifica ${p.name}` : 'Aggiungi prodotto';
+  $('#deptProductName').value=p?.name || '';
+  $('#deptProductStock').value=p ? inventoryQuantity(link?.stock||0,0) : 0;
+
+  const preferredUnit = p?.unit_id
+    ? state.units.find(u=>u.id===p.unit_id)
+    : activeItems(state.units).find(u => u.name === 'confezioni') || activeItems(state.units)[0];
+  const preferredCategory = p?.category_id
+    ? state.categories.find(c=>c.id===p.category_id)
+    : activeItems(state.categories).find(c => c.name === 'Altro') || activeItems(state.categories)[0];
+  const preferredLocation = p?.purchase_location_id
+    ? state.locations.find(l=>l.id===p.purchase_location_id)
+    : activeItems(state.locations).find(l => l.name === 'Altro') || activeItems(state.locations)[0];
+  const contentUnit = p?.package_content_unit_id
+    ? state.units.find(u=>u.id===p.package_content_unit_id)
+    : activeItems(state.units).find(u => u.name === 'pezzi') || activeItems(state.units)[0];
 
   $('#deptProductUnit').value = preferredUnit?.id || '';
   $('#deptProductCategory').value = preferredCategory?.id || '';
   $('#deptProductLocation').value = preferredLocation?.id || '';
-  $('#deptProductPackageQuantity').value = '';
+  $('#deptProductPackageQuantity').value = p?.package_content_quantity ? Number(p.package_content_quantity) : '';
   $('#deptProductPackageUnit').value = contentUnit?.id || '';
-  $('#deptProductAutoText').textContent = `Verrà aggiunto automaticamente a ${state.department.name}.`;
-  $('#deptProductSubmitDept').textContent = state.department.name;
+  $('#deptProductAutoText').textContent = p
+    ? `Stai modificando il prodotto nel reparto ${state.department.name}.`
+    : `Verrà aggiunto automaticamente a ${state.department.name}.`;
+  $('#deptProductSubmitLabel').textContent=p?'Salva modifiche':'Aggiungi prodotto';
+
+  renderDeptProductDishChoices(p?.id || null);
   $('#deptProductModal').showModal();
   setTimeout(() => $('#deptProductName').focus(), 50);
+}
+
+async function syncDepartmentProductDishes(productId) {
+  const selectedDishIds=$$('[data-dept-product-dish]:checked').map(x=>x.dataset.deptProductDish);
+  const currentLinks=state.layoutLinks.filter(l=>{
+    if(l.product_id!==productId) return false;
+    const dish=state.layoutDishes.find(d=>d.id===l.dish_id);
+    return dish?.department_id===state.department.id;
+  });
+  const currentIds=new Set(currentLinks.map(l=>l.dish_id));
+  const selectedIds=new Set(selectedDishIds);
+
+  for(const link of currentLinks){
+    if(!selectedIds.has(link.dish_id)){
+      const {error}=await db.from('inventory_layout_dish_products').delete().eq('id',link.id);
+      if(error) throw error;
+    }
+  }
+  for(const dishId of selectedDishIds){
+    if(currentIds.has(dishId)) continue;
+    const links=state.layoutLinks.filter(l=>l.dish_id===dishId);
+    const sort=(links.reduce((m,l)=>Math.max(m,Number(l.sort_order||0)),0)||0)+10;
+    const {error}=await db.from('inventory_layout_dish_products').insert({dish_id:dishId,product_id:productId,sort_order:sort});
+    if(error) throw error;
+  }
 }
 
 async function submitDepartmentProduct(e) {
@@ -1085,29 +1270,57 @@ async function submitDepartmentProduct(e) {
   setLoading(submitBtn, true);
   setSyncStatus('syncing');
 
-  const { error } = await db.rpc('inventory_add_product_to_department', {
-    p_department_id: state.department.id,
-    p_name: name,
-    p_unit_id: unitId,
-    p_category_id: categoryId,
-    p_purchase_location_id: locationId,
-    p_stock: stock,
-    p_package_content_quantity: packageQuantity,
-    p_package_content_unit_id: packageUnitId
-  });
+  let productId=state.editingDepartmentProduct?.id || null;
+  let result;
 
-  setLoading(submitBtn, false);
-  if (error) {
-    setSyncStatus(navigator.onLine ? 'online' : 'offline');
-    return toast(error.message, 5000);
+  if(productId){
+    result=await db.rpc('inventory_update_department_product',{
+      p_department_id:state.department.id,
+      p_product_id:productId,
+      p_name:name,
+      p_unit_id:unitId,
+      p_category_id:categoryId,
+      p_purchase_location_id:locationId,
+      p_stock:stock,
+      p_package_content_quantity:packageQuantity,
+      p_package_content_unit_id:packageUnitId
+    });
+  } else {
+    result=await db.rpc('inventory_add_product_to_department', {
+      p_department_id: state.department.id,
+      p_name: name,
+      p_unit_id: unitId,
+      p_category_id: categoryId,
+      p_purchase_location_id: locationId,
+      p_stock: stock,
+      p_package_content_quantity: packageQuantity,
+      p_package_content_unit_id: packageUnitId
+    });
+    productId=result.data;
   }
 
+  if(result.error){
+    setLoading(submitBtn,false);
+    setSyncStatus(navigator.onLine ? 'online' : 'offline');
+    return toast(result.error.message,5000);
+  }
+
+  try {
+    await syncDepartmentProductDishes(productId);
+  } catch(err) {
+    setLoading(submitBtn,false);
+    return toast('Prodotto salvato, ma errore nell’associazione ai piatti: '+err.message,5000);
+  }
+
+  setLoading(submitBtn, false);
   $('#deptProductModal').close();
+  state.editingDepartmentProduct=null;
   await loadData();
   syncInventoryDraft(true);
   setSyncStatus(navigator.onLine ? 'online' : 'offline');
-  toast(`${name} aggiunto a ${state.department.name}`);
+  toast(`${name} salvato`);
 }
+
 
 function openProductModal(id = null) {
   const p = id ? state.products.find(x => x.id === id) : null;

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
   <meta name="theme-color" content="#132238">
-  <title>DPZ Inventario V7.6.1</title>
+  <title>DPZ Inventario V7.7</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="stylesheet" href="styles.css">
 </head>
@@ -56,8 +56,9 @@
       </section>
 
       <section id="departmentView" class="view">
-        <nav class="tabs">
+        <nav class="tabs dept-tabs">
           <button class="tab active" data-dept-tab="inventory">Inventario</button>
+          <button class="tab" data-dept-tab="request">Richiedi</button>
           <button class="tab" data-dept-tab="requests">Le mie richieste</button>
         </nav>
 
@@ -71,21 +72,39 @@
               <option value="ok">Disponibili</option>
             </select>
           </div>
-          <div class="summary-row">
-            <div class="metric"><b id="deptProductCount">0</b><span>Prodotti</span></div>
-            <div class="metric danger"><b id="deptLowCount">0</b><span>Sotto soglia</span></div>
-            <div class="metric"><b id="deptOpenRequests">0</b><span>Richieste aperte</span></div>
+          <div class="compact-inventory-head">
+            <span><b id="deptProductCount">0</b> prodotti · <b id="deptLowCount">0</b> sotto soglia</span>
+            <span><b id="deptOpenRequests">0</b> richieste aperte</span>
           </div>
-          <div class="section-actions">
+          <div class="section-actions compact-actions">
             <div class="dept-main-actions">
-              <button id="saveDailyBtn" class="primary">Salva tutto ora</button>
-              <button id="deptNewProductBtn" class="ghost strong" type="button">+ Aggiungi prodotto</button>
-              <button id="organizeInventoryBtn" class="ghost strong" type="button">☰ Ordina inventario</button>
-              <div class="inventory-help">Le quantità si salvano automaticamente su Supabase pochi istanti dopo ogni modifica. Il pulsante resta come salvataggio manuale di sicurezza.</div>
+              <button id="deptNewProductBtn" class="primary" type="button">+ Prodotto</button>
+              <button id="organizeInventoryBtn" class="ghost strong" type="button">☰ Ordina</button>
+              <button id="saveDailyBtn" class="ghost" type="button">Salva ora</button>
             </div>
             <span id="lastDailyText" class="muted"></span>
           </div>
-          <div id="inventoryGroups" class="inventory-groups"></div>
+          <div class="inventory-help compact-help">Le quantità vengono salvate automaticamente appena le modifichi.</div>
+          <div id="inventoryGroups" class="inventory-groups compact-inventory"></div>
+        </div>
+
+        <div id="deptRequestPanel" class="panel">
+          <div class="section-head request-builder-head">
+            <div><h2>Richiedi prodotti</h2><p>Seleziona anche più prodotti. Quantità e data sono facoltative.</p></div>
+          </div>
+          <div class="toolbar">
+            <input id="requestSearch" class="search" placeholder="Cerca prodotto…" autocomplete="off">
+          </div>
+          <div id="requestProductList" class="request-builder-list"></div>
+          <div class="request-builder-footer">
+            <label>Mi servono entro (facoltativo)
+              <input id="batchRequestDueDate" type="date">
+            </label>
+            <label>Note generali (facoltative)
+              <input id="batchRequestNote" type="text" placeholder="Es. marca/formato particolare">
+            </label>
+            <button id="sendBatchRequestBtn" class="primary" type="button">Invia richieste selezionate</button>
+          </div>
         </div>
 
         <div id="deptRequestsPanel" class="panel">
@@ -175,21 +194,6 @@
   <div id="modalBackdrop" class="modal-backdrop hidden"></div>
 
 
-  <dialog id="requestModal" class="modal">
-    <form method="dialog" class="modal-body" id="requestForm">
-      <button class="close" type="button" aria-label="Chiudi">×</button>
-      <h2>Richiedi acquisto</h2>
-      <p id="requestProductName" class="muted"></p>
-      <label>Quantità richiesta
-        <div class="stepper"><button type="button" data-step-target="requestQty" data-step="-1">−</button><input id="requestQty" type="number" min="1" step="1" inputmode="numeric" value="1"><button type="button" data-step-target="requestQty" data-step="1">+</button></div>
-      </label>
-      <label>Serve entro<input id="requestDueDate" type="date" required></label>
-      <label>Priorità<select id="requestPriority"><option value="urgent">🔴 Urgente</option><option value="high">🟠 Alta</option><option value="normal" selected>🟡 Normale</option><option value="planned">🔵 Programmata</option></select></label>
-      <label>Note<textarea id="requestNote" rows="3" placeholder="Formato, marca, confezione…"></textarea></label>
-      <button type="submit" class="primary">Invia richiesta</button>
-    </form>
-  </dialog>
-
   <dialog id="purchaseModal" class="modal">
     <form method="dialog" class="modal-body" id="purchaseForm">
       <button class="close" type="button" aria-label="Chiudi">×</button>
@@ -219,8 +223,8 @@
   <dialog id="deptProductModal" class="modal">
     <form method="dialog" class="modal-body" id="deptProductForm">
       <button class="close" type="button" aria-label="Chiudi">×</button>
-      <h2>Aggiungi prodotto</h2>
-      <p id="deptProductAutoText" class="muted">Il prodotto verrà aggiunto automaticamente al reparto aperto.</p>
+      <h2 id="deptProductModalTitle">Prodotto</h2>
+      <p id="deptProductAutoText" class="muted"></p>
       <label>Nome prodotto
         <input id="deptProductName" required placeholder="Esempio: Pomodori" autocomplete="off">
       </label>
@@ -249,7 +253,11 @@
           </label>
         </div>
       </details>
-      <button type="submit" class="primary">Aggiungi a <span id="deptProductSubmitDept">reparto</span></button>
+      <div class="dish-association-box">
+        <div class="dish-association-title">Associa ai piatti <small>facoltativo — puoi selezionarne più di uno</small></div>
+        <div id="deptProductDishChoices" class="dish-choice-list"></div>
+      </div>
+      <button type="submit" class="primary"><span id="deptProductSubmitLabel">Salva prodotto</span></button>
     </form>
   </dialog>
 
