@@ -185,3 +185,49 @@ main{padding:clamp(12px,2vw,24px);max-width:1600px;margin:auto}.view{display:non
   .edit-mini{font-size:0}
   .edit-mini::after{content:"✎";font-size:.9rem}
 }
+
+/* V7.7.1 - controlli inventario più leggibili */
+.compact-inventory .qty-mini{
+  min-width:40px!important;
+  width:40px!important;
+  height:38px!important;
+  padding:0!important;
+  display:inline-flex!important;
+  align-items:center!important;
+  justify-content:center!important;
+  font-size:1.45rem!important;
+  line-height:1!important;
+  font-weight:900!important;
+  border-radius:9px!important;
+}
+.compact-inventory .inventory-row-controls input{
+  height:38px!important;
+  width:64px!important;
+  min-width:64px!important;
+  font-size:1rem!important;
+  font-weight:800!important;
+}
+
+#organizeInventoryBtn.organize-btn{
+  background:#f2b84b!important;
+  color:#17202b!important;
+  border-color:#f2b84b!important;
+  font-weight:900!important;
+}
+#organizeInventoryBtn.organize-btn:hover,
+#organizeInventoryBtn.organize-btn:active{
+  background:#ffd06f!important;
+  border-color:#ffd06f!important;
+}
+
+#saveDailyBtn.save-now-btn{
+  background:#2878d0!important;
+  color:#ffffff!important;
+  border-color:#2878d0!important;
+  font-weight:900!important;
+}
+#saveDailyBtn.save-now-btn:hover,
+#saveDailyBtn.save-now-btn:active{
+  background:#3b8ce2!important;
+  border-color:#3b8ce2!important;
+}
