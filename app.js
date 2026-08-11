@@ -675,9 +675,9 @@ function stockCard(p) {
       <span class="inventory-unit">${esc(p.unit)}</span>
     </div>
     <div class="inventory-row-controls">
-      <button class="qty-mini" data-count-step="${p.id}" data-delta="-1" aria-label="Diminuisci">−</button>
+      <button class="qty-mini" data-count-step="${p.id}" data-delta="-0.5" aria-label="Diminuisci">−</button>
       <input data-count-input="${p.id}" type="number" min="0" step="0.5" inputmode="decimal" value="${current}" aria-label="Quantità ${esc(p.name)}">
-      <button class="qty-mini" data-count-step="${p.id}" data-delta="1" aria-label="Aumenta">+</button>
+      <button class="qty-mini" data-count-step="${p.id}" data-delta="0.5" aria-label="Aumenta">+</button>
       <button class="edit-mini" data-edit-dept-product="${p.id}" type="button">Modifica</button>
     </div>
     <div class="inventory-row-meta">
